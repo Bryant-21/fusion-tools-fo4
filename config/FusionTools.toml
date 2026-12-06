@@ -1,0 +1,67 @@
+[Settings]
+CopyFormIDOnSpawn = true
+# Console click copy fields are additive: 1=full report, 2=base ID, 4=reference ID.
+# Sum the wanted fields (6=both IDs, 7=all); 0 leaves the clipboard unchanged.
+ConsoleCopyFields = 0
+# Enable god mode once after each successful save load. Off by default.
+AutoGodMode = false
+# Enhanced console replaces the vanilla console UI. On by default.
+EnhancedConsole = true
+# Tint and outline the console's selected reference in the HUD color. On by default.
+ConsoleSelectionHighlight = true
+# Draw markers and trigger/activator volumes as labelled, clickable boxes. Off by default.
+ConsoleShowInvisible = false
+# Console clicks skip the player and refs with nothing visible of their own unless these are on.
+ConsoleClickPlayer = false
+ConsoleClickInvisible = false
+# Bottom-anchored console height as a viewport ratio; clamped to 0.20-0.85.
+ConsoleHeightRatio = 0.30
+# Set the native command target on intentional live reference picks; never injects prid.
+ConsoleAutoPRID = false
+DumpConsoleSelectionToLog = true
+# The animation probes below install call-site hooks into the animation system when enabled.
+# Keep them off outside a targeted investigation.
+LogAnimationEvents = false
+LogAttackData = false
+# Which animation subgraphs the engine resolves per actor, split by role.
+# Answers "is this creature using the right gun graphs?" — see WeaponGraphProbe.cpp.
+LogWeaponGraphs = false
+# This file is the SOURCE xmake installs over F4SE/Plugins/FusionTools.toml, so a rebuild
+# silently reverts any edit made to the installed copy. Toggle probes here, not there.
+LogLocomotion = false
+# One CSV row per frame while the dialogue camera or dialogue menu is active, plus a second either
+# side, in <My Games>/Fallout4/F4SE/FusionTools/DialogueCamera. Read at launch; hooks the camera update.
+LogDialogueCamera = false
+# Temporary test: set equipped Mole Miner pump ranges after attachments are applied.
+PumpShotgunRangeProbe = false
+LogCatalogRequests = false
+KeepSearchText = false
+# Weapon/armor catalog filters, mirrored from the workbench toggles.
+HideTestEquipmentRecords = true
+HideCreatureEquipmentRecords = true
+HideUnplayableEquipmentRecords = true
+SpawnQuantity = 1
+# Weapon catalog: add the weapon's ammunition along with it.
+IncludeWeaponAmmo = true
+
+# Decimal Windows virtual-key codes. Set a binding to 0 to disable it.
+# Defaults: Home=36, F10=121. The Flies actions default to 0 (unbound).
+[Hotkeys]
+EngineLab = 36
+Workbench = 121
+FliesToggle = 117
+FliesReport = 118
+FliesActorSwap = 119
+
+# Per-context field of view, driven by the Camera / FOV sliders in the Commands tab.
+# 0 means "leave at the value the game booted with"; the controller captures that
+# baseline on the first rendered frame. Only the first- and third-person camera
+# states are touched, so scope zoom, VATS, dialogue and Pipboy keep vanilla framing.
+[Camera]
+FovOverride = false
+FirstPersonFOV = 0.0
+ThirdPersonFOV = 0.0
+ThirdPersonAimFOV = 0.0
+FirstPersonPowerArmorFOV = 0.0
+ThirdPersonPowerArmorFOV = 0.0
+ViewmodelFOV = 0.0
