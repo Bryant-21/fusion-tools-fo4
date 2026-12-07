@@ -177,7 +177,7 @@ namespace fusiontools::ui::pages {
                 if (haveDetails) {
                     const auto& event = w::Obj(storyManager, "event");
                     if (w::BeginProperties("##sm")) {
-                        w::Property(i18n::Text("Scope"), eventScoped ? i18n::Text("Event-scoped") : i18n::Text("Direct-start"));
+                        w::Property(i18n::Text("Quest scope"), eventScoped ? i18n::Text("Event-scoped") : i18n::Text("Direct-start"));
                         w::Property(i18n::Text("Event"), event.empty() ? i18n::Text("None found") : w::Str(event, "name", i18n::Text("Unnamed event")));
                         w::Property(i18n::Text("Payload"), w::Bool(storyManager, "eventPayloadAttached") ? i18n::Text("Attached") : i18n::Text("Not attached"));
                         w::EndProperties();
