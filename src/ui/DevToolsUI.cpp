@@ -514,7 +514,8 @@ namespace fusiontools::ui {
         if (w::Switch(i18n::Text("Hide plugins with no records").c_str(), s.hideEmptyPlugins)) s.hideEmptyPlugins = !s.hideEmptyPlugins;
         ImGui::Dummy({0, theme::Px(2)});
 
-        const auto entries = plugins::Filter(list, s.pluginFilter, key, s.hideEmptyPlugins, s.plugin);
+        rail_.Update(catalogs, s.pluginFilter, key, s.hideEmptyPlugins, s.plugin);
+        const auto& entries = rail_.Entries();
         if (enter && !entries.empty()) {
             SelectPlugin(entries.front().name, true);
             s.pluginFilter[0] = '\0';
@@ -577,7 +578,7 @@ namespace fusiontools::ui {
             return pressed;
         };
 
-        if (row("*all", i18n::Text("All plugins"), "", plugins::Total(list, key), s.allPlugins, true) && !s.allPlugins) {
+        if (row("*all", i18n::Text("All plugins"), "", rail_.TotalCount(), s.allPlugins, true) && !s.allPlugins) {
             s.allPlugins = true;
             Post("setLastPlugin", {{"plugin", "*"}});
             Table(s, req::TableName(s)).selected.clear();
@@ -598,7 +599,10 @@ namespace fusiontools::ui {
             ImGui::Dummy({0, theme::Px(4)});
             railSection(i18n::Text("Load order"));
         }
-        for (const auto& entry : entries) {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(entries.size()));
+        while (clipper.Step()) for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const auto& entry = entries[static_cast<std::size_t>(i)];
             if (row(entry.name.c_str(), entry.name, entry.index, entry.count, entry.name == s.plugin && !s.allPlugins, false))
                 SelectPlugin(entry.name, true);
         }

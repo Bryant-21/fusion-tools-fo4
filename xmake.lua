@@ -3,9 +3,10 @@ includes("lib/commonlibf4")
 includes("extern/fusion-framework-fo4/xmake.lua")
 
 set_project("FusionTools")
-local devtools_version = "1.3.0"
+local devtools_version = "1.6.0"
 set_version(devtools_version)
 set_languages("c++23")
+set_encodings("utf-8")
 set_warnings("allextra")
 
 add_rules("mode.debug", "mode.releasedbg")

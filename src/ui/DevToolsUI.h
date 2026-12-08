@@ -3,6 +3,7 @@
 #include "fusionui/FusionUI.h"
 #include "ui/UiState.h"
 #include "ui/ConsoleInput.h"
+#include "ui/PluginList.h"
 
 #include <atomic>
 #include <chrono>
@@ -46,6 +47,7 @@ namespace fusiontools::ui {
         void DrawModernBody(ImVec2 origin, ImVec2 size, bool sharedSettings);
 
         UiState state_;
+        plugins::Rail rail_;
         ConsoleInput nativeInput_;
         std::atomic<int> pendingPage_{-1};
         std::atomic<bool> opened_{false};

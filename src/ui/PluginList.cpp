@@ -68,6 +68,16 @@ namespace fusiontools::ui::plugins {
         return result;
     }
 
+    bool Rail::Update(const JsonPtr& catalogs, std::string_view filter, std::string_view key, bool hideEmpty, std::string_view keep) {
+        if (catalogs == catalogs_ && filter == filter_ && key == key_ && hideEmpty == hideEmpty_ && keep == keep_) return false;
+        catalogs_ = catalogs; filter_ = filter; key_ = key; hideEmpty_ = hideEmpty; keep_ = keep;
+        const auto list = catalogs ? catalogs->find("plugins") : nlohmann::json::const_iterator{};
+        const bool found = catalogs && list != catalogs->end();
+        entries_ = found ? Filter(*list, filter, key, hideEmpty, keep) : std::vector<Entry>{};
+        total_ = found ? Total(*list, key) : 0;
+        return true;
+    }
+
     std::vector<std::string> PushRecent(std::vector<std::string> recent, const std::string& name, std::size_t cap) {
         if (name.empty()) return recent;
         std::erase(recent, name);

@@ -52,6 +52,8 @@ namespace fusiontools::ui {
         constexpr Toggle kConsoleRows[]{
             {"Enhanced console", "enhancedConsole", "setEnhancedConsole"},
             {"Highlight selection", "consoleSelectionHighlight", "setConsoleSelectionHighlight"},
+            {"Highlight only while the console is open", "consoleHighlightOnlyWhileOpen", "setConsoleHighlightOnlyWhileOpen"},
+            {"Hide the console while menus are off (tm)", "consoleHideWithMenus", "setConsoleHideWithMenus"},
             {"Show invisible objects", "consoleShowInvisible", "setConsoleShowInvisible"},
             {"Auto PRID on selection", "consoleAutoPRID", "setConsoleAutoPRID"},
             {"Clicks can select the player", "consoleClickPlayer", "setConsoleClickPlayer"},

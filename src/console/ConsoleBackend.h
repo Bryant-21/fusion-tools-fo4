@@ -5,6 +5,7 @@
 #include "console/AutoPrid.h"
 #include "console/NativePick.h"
 #include <nlohmann/json.hpp>
+#include <limits>
 #include <mutex>
 #include <Scaleform/G/GFx_Movie.h>
 
@@ -27,7 +28,7 @@ namespace fusiontools::console {
         [[nodiscard]] nlohmann::json HandleAction(const nlohmann::json& request, bool userEntered = false);
 
     private:
-        void Configure();
+        void Configure(bool nativeShowing = false);
         void LoadCommands();
         void Publish();
         void UpdateClient(bool nativeShowing = false);
@@ -35,7 +36,7 @@ namespace fusiontools::console {
         // cycle: step to the next ref stacked under the cursor. keep: never clear a re-clicked selection.
         bool Pick(float x, float y, bool cycle, bool keep);
         [[nodiscard]] nlohmann::json ArgumentCompletions(const std::string& input) const;
-        void ApplySelectionTint();
+        void ApplySelectionTint(bool lit);
         void ScanInvisible();
         void CancelBatch(const char* reason);
         void PollBatch(const std::string& buffer);
@@ -77,6 +78,7 @@ namespace fusiontools::console {
         Scaleform::Ptr<Scaleform::GFx::Movie> hiddenMovie_;
         bool originalMovieVisible_{true};
         nlohmann::json selection_ = nlohmann::json::object();
+        std::uint64_t publishedOutput_{std::numeric_limits<std::uint64_t>::max()};
         nlohmann::json publishedSession_, publishedHighlight_;
     };
 }

@@ -6,6 +6,7 @@
 #include "GameIDs.h"
 #include "GameText.h"
 #include "ActorLab.h"
+#include "EditorIDIndex.h"
 #include "PluginEditorIDReader.h"
 #include "TargetedConsoleCommand.h"
 #include "ItemFlags.h"
@@ -161,7 +162,8 @@ namespace fusiontools {
         }
 
         std::shared_mutex formEditorIDMutex;
-        std::unordered_map<std::uint32_t, std::string> formEditorIDs;
+        editorids::Map formEditorIDs;
+        editorids::Index formEditorIDIndex;
 
         struct QuestStageView {
             std::byte stageItems[0x18];
@@ -246,11 +248,12 @@ namespace fusiontools {
 
         std::size_t RefreshFormEditorIDs()
         {
-            std::unordered_map<std::uint32_t, std::string> refreshed;
+            editorids::Map refreshed;
             std::size_t weaponCount = 0;
             const auto& [forms, lock] = RE::TESForm::GetAllFormsByEditorID();
             RE::BSAutoReadLock readLock{ lock };
             if (forms) {
+                refreshed.reserve(forms->size());
                 for (const auto& entry : *forms) {
                     auto* form = entry.second;
                     if (form && !entry.first.empty()) {
@@ -263,6 +266,7 @@ namespace fusiontools {
             }
             const auto count = refreshed.size();
             std::unique_lock cacheLock(formEditorIDMutex);
+            formEditorIDIndex.clear();
             formEditorIDs = std::move(refreshed);
             REX::INFO("FusionTools EditorID source map: {} records, {} weapons", count, weaponCount);
             return count;
@@ -1635,21 +1639,8 @@ namespace fusiontools {
 
     std::vector<std::pair<std::string, std::uint32_t>> DevToolsService::SearchEditorIDs(std::string_view a_prefix, std::size_t a_limit)
     {
-        const auto prefix = Lowercase(std::string(a_prefix));
-        std::vector<std::pair<std::string, std::uint32_t>> found;
-        {
-            std::shared_lock cacheLock(formEditorIDMutex);
-            for (const auto& [formID, editorID] : formEditorIDs) {
-                if (editorID.size() >= prefix.size() && Lowercase(editorID.substr(0, prefix.size())) == prefix) {
-                    found.emplace_back(editorID, formID);
-                }
-            }
-        }
-        std::ranges::sort(found, [](const auto& a, const auto& b) {
-            return a.first.size() != b.first.size() ? a.first.size() < b.first.size() : a.first < b.first;
-        });
-        if (found.size() > a_limit) found.resize(a_limit);
-        return found;
+        std::shared_lock cacheLock(formEditorIDMutex);
+        return editorids::Search(formEditorIDs, formEditorIDIndex, a_prefix, a_limit);
     }
 
     void DevToolsService::Install()
@@ -1663,7 +1654,6 @@ namespace fusiontools {
         const auto formEditorIDCount = RefreshFormEditorIDs();
         REX::INFO("FusionTools editor ID cache: {} records", formEditorIDCount);
         StartEditorIDIndexing();
-        EnsureCatalogIndex();
 
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             static_cast<RE::BSTEventSource<RE::PositionPlayerEvent>*>(player)->RegisterSink(this);
@@ -1755,6 +1745,19 @@ namespace fusiontools {
                     count,
                     result.compressedRecords,
                     result.skippedRecords);
+            }
+            if (a_stop.stop_requested()) {
+                return;
+            }
+            // This thread is the map's only writer by now, so the sort can share the lock with readers.
+            editorids::Index index;
+            {
+                std::shared_lock cacheLock(formEditorIDMutex);
+                index = editorids::BuildIndex(formEditorIDs);
+            }
+            {
+                std::unique_lock cacheLock(formEditorIDMutex);
+                formEditorIDIndex = std::move(index);
             }
             REX::INFO(
                 "FusionTools background EditorID indexing finished: {} plugins, {} IDs",

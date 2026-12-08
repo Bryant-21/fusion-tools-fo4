@@ -162,11 +162,6 @@ namespace fusiontools::ui {
             seen_ = snapshot;
             const auto history = state.value("history", std::vector<std::string>{});
             if (history != editor_.history) { editor_.history = history; editor_.historyIndex = history.size(); editor_.draft.clear(); }
-            editor_.commands.clear();
-            for (const auto& entry : state.value("commands", nlohmann::json::array())) {
-                editor_.commands.push_back({entry.value("name", ""), entry.value("alias", ""), entry.value("help", ""),
-                    entry.value("usage", ""), entry.value("referenceRequired", false)});
-            }
             const auto arguments = state.value("argumentCompletions", nlohmann::json::object());
             argumentInput_ = arguments.value("input", "");
             argumentMatches_.clear();
@@ -175,9 +170,27 @@ namespace fusiontools::ui {
                     entry.value("usage", ""), false, true});
             }
         }
+        if (const auto commands = Model::Get().Get(Channel::ConsoleCommands); commands && commands != commandsSeen_) {
+            commandsSeen_ = commands;
+            editor_.commands.clear();
+            for (const auto& entry : *commands) {
+                editor_.commands.push_back({entry.value("name", ""), entry.value("alias", ""), entry.value("help", ""),
+                    entry.value("usage", ""), entry.value("referenceRequired", false)});
+            }
+        }
+        const auto outputSnapshot = Model::Get().Get(Channel::ConsoleOutput);
+        static const auto noOutput = nlohmann::json::array();
+        const auto& output = outputSnapshot ? *outputSnapshot : noOutput;
         // Matches computed for an older line would complete the wrong word.
         editor_.arguments = argumentInput_ == editor_.text ? argumentMatches_ : std::vector<console::Completion>{};
         theme::Apply(fusionui::common::UiScale());
+        const bool hidden = state.value("hidden", false);
+        if (hidden && !wasHidden_) {
+            // An unseen popup or filter box would swallow the typed tm that brings the console back.
+            ImGui::ClosePopupsOverWindow(nullptr, false);
+            focusInput_ = true; selectionMenuPending_ = false;
+        }
+        wasHidden_ = hidden;
         const bool popupOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         const bool escapeAllowed = !popupOpen && !popupWasOpen_;
         popupWasOpen_ = popupOpen;
@@ -301,7 +314,7 @@ namespace fusiontools::ui {
                 const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - theme::Px(6);
                 std::uint64_t serial = 0;
                 const auto needle = console::Fold(filter_.data());
-                for (const auto& line : state["output"]) {
+                for (const auto& line : output) {
                     const auto kind = line.value("kind", "output");
                     const auto result = line.value("result", std::vector<std::string>{});
                     if (!needle.empty() && !console::Fold(line.value("text", "")).contains(needle) &&
@@ -470,7 +483,7 @@ namespace fusiontools::ui {
 #endif
             if (w::Icon("copyOutput", icon::Copy, i18n::Text("Copy output").c_str())) {
                 std::string text;
-                for (const auto& line : state["output"]) {
+                for (const auto& line : output) {
                     text += line.value("text", "");
                     const auto result = line.value("result", std::vector<std::string>{});
                     for (std::size_t i = 0; i < result.size(); ++i) text += (i == 0 ? " -> " : "\n    ") + result[i];
@@ -518,13 +531,18 @@ namespace fusiontools::ui {
         if (!hovered && !closeRequested_ && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
                 (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
             const auto mouse = ImGui::GetMousePos();
-            const bool menu = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+            const bool menu = !hidden && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
             Send("consolePick", {{"x", mouse.x / frame.width}, {"y", mouse.y / frame.height},
                 {"cycle", !menu && ImGui::GetIO().KeyAlt}, {"keep", menu}});
             selectionMenuPending_ = menu;
             focusInput_ = !menu;
         }
         ImGui::PopStyleColor(); ImGui::PopStyleVar(); ImGui::PopFont();
+        if (hidden) {
+            // The input keeps focus, so typed commands still run.
+            for (auto* window : ImGui::GetCurrentContext()->Windows) window->Hidden = true;
+            ImGui::GetIO().MouseDrawCursor = false;
+        }
 #ifdef FUSIONTOOLS_PREVIEW
         nlohmann::json windows = nlohmann::json::array();
         for (const auto* window : ImGui::GetCurrentContext()->Windows) if (window->Active && !window->Hidden) {
