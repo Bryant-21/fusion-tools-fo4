@@ -20,6 +20,8 @@ namespace fusiontools {
         [[nodiscard]] bool AutoGodMode() const;
         [[nodiscard]] bool EnhancedConsole() const;
         [[nodiscard]] bool ConsoleSelectionHighlight() const;
+        [[nodiscard]] bool ConsoleHighlightOnlyWhileOpen() const;
+        [[nodiscard]] bool ConsoleHideWithMenus() const;
         [[nodiscard]] bool ConsoleShowInvisible() const;
         [[nodiscard]] bool ConsoleClickPlayer() const;
         [[nodiscard]] bool ConsoleClickInvisible() const;
@@ -62,6 +64,8 @@ namespace fusiontools {
         void SetAutoGodMode(bool a_enabled);
         void SetEnhancedConsole(bool a_enabled);
         void SetConsoleSelectionHighlight(bool a_enabled);
+        void SetConsoleHighlightOnlyWhileOpen(bool a_enabled);
+        void SetConsoleHideWithMenus(bool a_enabled);
         void SetConsoleShowInvisible(bool a_enabled);
         void SetConsoleClickPlayer(bool a_enabled);
         void SetConsoleClickInvisible(bool a_enabled);
@@ -100,6 +104,8 @@ namespace fusiontools {
         std::atomic_bool autoGodMode_{false};
         std::atomic_bool enhancedConsole_{true};
         std::atomic_bool consoleSelectionHighlight_{true};
+        std::atomic_bool consoleHighlightOnlyWhileOpen_{false};
+        std::atomic_bool consoleHideWithMenus_{false};
         std::atomic_bool consoleShowInvisible_{false};
         std::atomic_bool consoleClickPlayer_{false};
         std::atomic_bool consoleClickInvisible_{false};

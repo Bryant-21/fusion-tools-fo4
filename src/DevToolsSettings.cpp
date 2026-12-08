@@ -26,6 +26,8 @@ namespace fusiontools {
         constexpr auto kAutoGodMode = "AutoGodMode";
         constexpr auto kEnhancedConsole = "EnhancedConsole";
         constexpr auto kConsoleSelectionHighlight = "ConsoleSelectionHighlight";
+        constexpr auto kConsoleHighlightOnlyWhileOpen = "ConsoleHighlightOnlyWhileOpen";
+        constexpr auto kConsoleHideWithMenus = "ConsoleHideWithMenus";
         constexpr auto kConsoleShowInvisible = "ConsoleShowInvisible";
         constexpr auto kConsoleClickPlayer = "ConsoleClickPlayer";
         constexpr auto kConsoleClickInvisible = "ConsoleClickInvisible";
@@ -125,6 +127,8 @@ namespace fusiontools {
         autoGodMode_.store(ReadBool(document, kAutoGodMode), std::memory_order_relaxed);
         enhancedConsole_.store(document.GetBool(kSettingsSection, kEnhancedConsole, true), std::memory_order_relaxed);
         consoleSelectionHighlight_.store(document.GetBool(kSettingsSection, kConsoleSelectionHighlight, true), std::memory_order_relaxed);
+        consoleHighlightOnlyWhileOpen_.store(ReadBool(document, kConsoleHighlightOnlyWhileOpen), std::memory_order_relaxed);
+        consoleHideWithMenus_.store(ReadBool(document, kConsoleHideWithMenus), std::memory_order_relaxed);
         consoleShowInvisible_.store(ReadBool(document, kConsoleShowInvisible), std::memory_order_relaxed);
         consoleClickPlayer_.store(ReadBool(document, kConsoleClickPlayer), std::memory_order_relaxed);
         consoleClickInvisible_.store(ReadBool(document, kConsoleClickInvisible), std::memory_order_relaxed);
@@ -223,6 +227,8 @@ namespace fusiontools {
         return consoleSelectionHighlight_.load(std::memory_order_relaxed);
     }
 
+    bool DevToolsSettings::ConsoleHighlightOnlyWhileOpen() const { return consoleHighlightOnlyWhileOpen_.load(std::memory_order_relaxed); }
+    bool DevToolsSettings::ConsoleHideWithMenus() const { return consoleHideWithMenus_.load(std::memory_order_relaxed); }
     bool DevToolsSettings::ConsoleShowInvisible() const { return consoleShowInvisible_.load(std::memory_order_relaxed); }
     bool DevToolsSettings::ConsoleClickPlayer() const { return consoleClickPlayer_.load(std::memory_order_relaxed); }
     bool DevToolsSettings::ConsoleClickInvisible() const { return consoleClickInvisible_.load(std::memory_order_relaxed); }
@@ -231,6 +237,12 @@ namespace fusiontools {
     }
     void DevToolsSettings::SetConsoleClickInvisible(bool a_enabled) {
         consoleClickInvisible_.store(a_enabled, std::memory_order_relaxed); Save(kConsoleClickInvisible, a_enabled);
+    }
+    void DevToolsSettings::SetConsoleHighlightOnlyWhileOpen(bool a_enabled) {
+        consoleHighlightOnlyWhileOpen_.store(a_enabled, std::memory_order_relaxed); Save(kConsoleHighlightOnlyWhileOpen, a_enabled);
+    }
+    void DevToolsSettings::SetConsoleHideWithMenus(bool a_enabled) {
+        consoleHideWithMenus_.store(a_enabled, std::memory_order_relaxed); Save(kConsoleHideWithMenus, a_enabled);
     }
     void DevToolsSettings::SetConsoleShowInvisible(bool a_enabled) {
         consoleShowInvisible_.store(a_enabled, std::memory_order_relaxed); Save(kConsoleShowInvisible, a_enabled);
@@ -380,7 +392,7 @@ namespace fusiontools {
     {
         const bool saved = SettingsStore().Update([](fusionframework::config::Document& document) {
             for (const auto* key : { kCopyFormIDOnSpawn, kConsoleCopyFields, kAutoGodMode, kEnhancedConsole, kConsoleSelectionHighlight,
-                     kConsoleShowInvisible, kConsoleAutoPRID, kConsoleClickPlayer, kConsoleClickInvisible, kDumpConsoleSelectionToLog,
+                     kConsoleHighlightOnlyWhileOpen, kConsoleHideWithMenus, kConsoleShowInvisible, kConsoleAutoPRID, kConsoleClickPlayer, kConsoleClickInvisible, kDumpConsoleSelectionToLog,
                      kLogCatalogRequests })
                 document.Remove(kSettingsSection, key);
         });

@@ -9,6 +9,10 @@ AutoGodMode = false
 EnhancedConsole = true
 # Tint and outline the console's selected reference in the HUD color. On by default.
 ConsoleSelectionHighlight = true
+# Remove that highlight while the console is closed. Off by default.
+ConsoleHighlightOnlyWhileOpen = false
+# Hide the enhanced console and its highlights while the game's menus are off (tm). It still takes typing. Off by default.
+ConsoleHideWithMenus = false
 # Draw markers and trigger/activator volumes as labelled, clickable boxes. Off by default.
 ConsoleShowInvisible = false
 # Console clicks skip the player and refs with nothing visible of their own unless these are on.

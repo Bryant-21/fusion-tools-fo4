@@ -36,7 +36,7 @@ namespace fusiontools::ConsoleSelectionHook {
                 (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kForceHide)) {
                 console::Backend::Get().NativeMenuClosed();
             }
-            if (settings.EnhancedConsole() && a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
+            if ((settings.EnhancedConsole() || settings.ConsoleHighlightOnlyWhileOpen()) && a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
                 console::Backend::Get().NativeMenuShown();
             }
             if (click) {

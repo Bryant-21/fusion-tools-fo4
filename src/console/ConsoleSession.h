@@ -143,6 +143,7 @@ namespace fusiontools::console {
             ready_ = false;
             input_.clear();
             lines_.clear();
+            ++outputRevision_;
             buffer_.clear();
             pendingLine_.clear();
             ResetHistory();
@@ -157,7 +158,8 @@ namespace fusiontools::console {
         [[nodiscard]] const std::vector<std::string>& History() const { return history_; }
         void RestoreHistory(std::vector<std::string> history) { history_ = std::move(history); ResetHistory(); }
         [[nodiscard]] const std::deque<OutputLine>& Lines() const { return lines_; }
-        void ClearOutput() { lines_.clear(); pendingLine_.clear(); collecting_ = 0; }
+        [[nodiscard]] std::uint64_t OutputRevision() const { return outputRevision_; }
+        void ClearOutput() { lines_.clear(); pendingLine_.clear(); collecting_ = 0; ++outputRevision_; }
         bool ReserveRequest(std::uint64_t generation, std::uint64_t request) {
             if (!Accepts(generation) || request == 0 || request <= lastRequest_) return false;
             lastRequest_ = request;
@@ -204,14 +206,16 @@ namespace fusiontools::console {
             return command;
         }
 
-        void ObserveBuffer(std::string text) {
-            if (!open_) return;
+        bool ObserveBuffer(std::string text) {
+            if (!open_) return false;
             constexpr std::size_t maxBuffer = 65536;
             if (text.size() > maxBuffer) text.erase(0, text.size() - maxBuffer);
             auto delta = BufferDelta(buffer_, text);
+            bool changed = !delta.empty();
             if (!buffer_.empty() && !text.starts_with(buffer_) && delta.size() == text.size() && !pendingLine_.empty()) {
                 AddNativeLine(pendingLine_);
                 pendingLine_.clear();
+                changed = true;
             }
             buffer_ = std::move(text);
             for (const char ch : delta) {
@@ -222,6 +226,7 @@ namespace fusiontools::console {
                     pendingLine_ += ch;
                 }
             }
+            return changed;
         }
         [[nodiscard]] const std::string& PendingOutput() const { return pendingLine_; }
 
@@ -233,6 +238,7 @@ namespace fusiontools::console {
         void AddLine(std::string kind, std::string text) {
             lines_.push_back({++lineSerial_, std::move(kind), std::move(text)});
             if (lines_.size() > kMaxOutput) lines_.pop_front();
+            ++outputRevision_;
         }
         void AddNativeLine(const std::string& text) {
             const auto folded = Fold(text);
@@ -245,6 +251,7 @@ namespace fusiontools::console {
                 if (std::exchange(echoPending_, false) && text == command.text) return;
                 if (command.result.size() < kMaxOutput) {
                     command.result.push_back(text);
+                    ++outputRevision_;
                     command.error = command.error || error;
                     return;
                 }
@@ -253,7 +260,7 @@ namespace fusiontools::console {
             AddLine(error ? "error" : "output", text);
         }
         bool enabled_{false}, open_{false}, ready_{false}, loading_{false}, echoPending_{false};
-        std::uint64_t generation_{1}, lastRequest_{0}, lineSerial_{0}, collecting_{0};
+        std::uint64_t generation_{1}, lastRequest_{0}, lineSerial_{0}, collecting_{0}, outputRevision_{0};
         std::string input_, draft_, buffer_, pendingLine_;
         std::size_t historyIndex_{0};
         std::vector<std::string> history_;
