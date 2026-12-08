@@ -55,6 +55,12 @@ namespace fusiontools::console {
             return menus && menus->GetMenuOpen<RE::Console>();
         }
 
+        bool HiddenWithMenus() {
+            if (!DevToolsSettings::Get().ConsoleHideWithMenus()) return false;
+            const auto* menus = RE::UI::GetSingleton();
+            return menus && !menus->GetRuntimeData().menuSystemVisible;
+        }
+
         std::string NativeBuffer() {
             const auto* log = RE::ConsoleLog::GetSingleton();
             if (!log || log->buffer.empty()) return {};
@@ -130,13 +136,14 @@ namespace fusiontools::console {
 
     Backend& Backend::Get() { static Backend instance; return instance; }
 
-    void Backend::Configure() {
+    void Backend::Configure(bool nativeShowing) {
         const auto& settings = DevToolsSettings::Get();
         session_.Configure(settings.EnhancedConsole());
         highlightEnabled_ = settings.ConsoleSelectionHighlight();
         ui::ConsoleHighlightUI::Get().SetProjector(&ProjectToScreen);
         showInvisible_ = settings.ConsoleShowInvisible();
-        ApplySelectionTint();
+        ApplySelectionTint(!HiddenWithMenus() &&
+            (!settings.ConsoleHighlightOnlyWhileOpen() || nativeShowing || (VanillaConsoleOpen() && !nativeClosing_)));
         if (autoPridEnabled_ != settings.ConsoleAutoPRID()) {
             autoPridEnabled_ = settings.ConsoleAutoPRID(); ++selectionEpoch_; autoPrid_.Reset();
         }
@@ -179,6 +186,10 @@ namespace fusiontools::console {
             return Fold(a.name) == Fold(b.name);
         }), commands_.end());
         commandsLoaded_ = true;
+        auto commands = nlohmann::json::array();
+        for (const auto& command : commands_) commands.push_back({{"name", command.name}, {"alias", command.alias},
+            {"help", command.help}, {"usage", command.usage}, {"referenceRequired", command.referenceRequired}});
+        ui::Model::Get().Set(ui::Channel::ConsoleCommands, std::move(commands));
         ui::Model::Get().Set(ui::Channel::Commands, DevToolsService::Get().BuildCommandCatalog());
     }
 
@@ -231,7 +242,7 @@ namespace fusiontools::console {
         return result;
     }
 
-    void Backend::ApplySelectionTint() {
+    void Backend::ApplySelectionTint(bool lit) {
         if (!tintSetting_) {
             tintSetting_ = SelectedRefColorSetting();
             if (!tintSetting_) {
@@ -241,7 +252,8 @@ namespace fusiontools::console {
             }
         }
         if (highlightEnabled_) {
-            const auto color = static_cast<std::int32_t>(DevToolsSettings::Get().ConsoleSelectionHighlightColor());
+            // The engine skips the tint for 0; the original color could still light the object.
+            const auto color = lit ? static_cast<std::int32_t>(DevToolsSettings::Get().ConsoleSelectionHighlightColor()) : 0;
             if (!originalTint_) originalTint_ = tintSetting_->GetInt();
             if (tintSetting_->GetInt() == color) return;
             tintSetting_->SetInt(color);
@@ -290,9 +302,9 @@ namespace fusiontools::console {
         nlohmann::json snapshot{{"enabled", session_.Enabled()}, {"open", session_.IsOpen()},
             {"ready", session_.Ready()}, {"loading", session_.Loading()}, {"generation", session_.Generation()},
             {"input", session_.Input()}, {"history", session_.History()}, {"historyError", historyError_}, {"pendingOutput", session_.PendingOutput()},
-            {"selection", selection_}, {"output", nlohmann::json::array()}, {"completions", nlohmann::json::array()}};
-        snapshot["commands"] = nlohmann::json::array();
+            {"selection", selection_}};
         snapshot["heightRatio"] = DevToolsSettings::Get().ConsoleHeightRatio();
+        snapshot["hidden"] = HiddenWithMenus();
         snapshot["batchDraft"] = batchDraft_;
         snapshot["autoPRID"] = DevToolsSettings::Get().ConsoleAutoPRID();
         snapshot["commandTarget"] = nlohmann::json::object();
@@ -309,16 +321,15 @@ namespace fusiontools::console {
             {"submitted", batch_.Submitted()}, {"entries", nlohmann::json::array()}};
         for (const auto& entry : batch_.Entries()) snapshot["batch"]["entries"].push_back({{"command", entry.command},
             {"status", entry.status}, {"output", entry.output}});
-        for (const auto& command : commands_) snapshot["commands"].push_back({{"name", command.name}, {"alias", command.alias},
-            {"help", command.help}, {"usage", command.usage}, {"referenceRequired", command.referenceRequired}});
-        for (const auto& line : session_.Lines()) snapshot["output"].push_back({{"serial", line.serial}, {"kind", line.kind}, {"text", line.text},
-                {"result", line.result}, {"error", line.error}});
         if (session_.IsOpen()) {
-            for (const auto& completion : Complete(commands_, session_.Input(), session_.Input().size())) {
-                snapshot["completions"].push_back({{"text", completion.text}, {"name", completion.name},
-                    {"help", completion.help}, {"usage", completion.usage}, {"referenceRequired", completion.referenceRequired}});
+            // A full log is too big to rebuild per keystroke or poll.
+            if (publishedOutput_ != session_.OutputRevision()) {
+                publishedOutput_ = session_.OutputRevision();
+                auto output = nlohmann::json::array();
+                for (const auto& line : session_.Lines()) output.push_back({{"serial", line.serial}, {"kind", line.kind}, {"text", line.text},
+                    {"result", line.result}, {"error", line.error}});
+                ui::Model::Get().Set(ui::Channel::ConsoleOutput, std::move(output));
             }
-            // The EditorID scan is a full index walk, so it only reruns when the line changes.
             if (session_.Input() != argumentInput_) { argumentInput_ = session_.Input(); argumentCompletions_ = ArgumentCompletions(argumentInput_); }
             snapshot["argumentCompletions"] = {{"input", argumentInput_}, {"items", argumentCompletions_}};
         }
@@ -432,7 +443,8 @@ namespace fusiontools::console {
             const auto buffer = NativeBuffer(); session_.ObserveBuffer(buffer);
             PollBatch(buffer);
         } else CancelBatch("console session closed");
-        const bool consoleVisible = session_.IsOpen() || VanillaConsoleOpen();
+        const bool consoleVisible = session_.IsOpen() ||
+            (VanillaConsoleOpen() && !(nativeClosing_ && DevToolsSettings::Get().ConsoleHighlightOnlyWhileOpen()));
         ScanInvisible();  // Shown during play too, not only with the console open.
         selection_ = Selection(consoleVisible);
         Publish();
@@ -440,7 +452,7 @@ namespace fusiontools::console {
         auto& overlay = ui::ConsoleHighlightUI::Get();
         const bool outlined = highlightEnabled_ &&
             (!selection_.value("outline", nlohmann::json::array()).empty() || selection_.contains("box"));
-        if (outlined || !invisibleBoxes_.empty()) fusionui::Open(overlay);
+        if (!HiddenWithMenus() && (outlined || !invisibleBoxes_.empty())) fusionui::Open(overlay);
         else if (fusionui::IsOpen(overlay)) fusionui::Close(overlay);
     }
 
@@ -448,11 +460,12 @@ namespace fusiontools::console {
         std::scoped_lock lock(mutex_);
         if (!session_.IsOpen()) return;
         const auto buffer = NativeBuffer();
-        session_.ObserveBuffer(buffer);
+        const bool changed = session_.ObserveBuffer(buffer);
         const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
         batch_.ObserveBuffer(now, buffer);
-        Publish();
+        // The console hook calls this twice a frame; Poll publishes the rest.
+        if (changed) Publish();
     }
 
     void Backend::BeginLoad() {
@@ -540,6 +553,7 @@ namespace fusiontools::console {
         // The menu stays in the open stack until its close finishes; never re-adopt it meanwhile.
         suppressUntilNativeCloses_ = true;
         nativeClosing_ = true;
+        Configure();
         selection_ = {{"valid", false}, {"outline", nlohmann::json::array()}};
         ReleaseClient(false);
         if (invisibleBoxes_.empty() && fusionui::IsOpen(ui::ConsoleHighlightUI::Get())) fusionui::Close(ui::ConsoleHighlightUI::Get());
@@ -549,7 +563,7 @@ namespace fusiontools::console {
 
     void Backend::NativeMenuShown() {
         std::scoped_lock lock(mutex_);
-        Configure();
+        Configure(true);
         nativeClosing_ = false;
         suppressUntilNativeCloses_ = false;
         if (!session_.Enabled()) return;

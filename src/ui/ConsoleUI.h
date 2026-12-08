@@ -56,6 +56,7 @@ namespace fusiontools::ui {
         float heightRatio_{0.45F};
         bool heightDragging_{false};
         bool popupWasOpen_{false};
+        bool wasHidden_{false};
         std::array<char, console::Session::kMaxCommand + 1> input_{};
         std::array<char, 128 * 1024 + 1> batchInput_{};
         bool batchMode_{false}, batchWasRunning_{false};
@@ -63,7 +64,7 @@ namespace fusiontools::ui {
         std::atomic_uint64_t generation_{0};
         std::uint64_t requestID_{0}, outputSerial_{0};
         bool closeArmed_{false}, focusInput_{true}, closeRequested_{false}, restoreCaret_{false};
-        JsonPtr seen_;
+        JsonPtr seen_, commandsSeen_;
     };
 
     class ConsoleHighlightUI final : public fusionui::Client {

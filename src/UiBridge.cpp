@@ -196,6 +196,14 @@ namespace fusiontools {
                 else DevToolsSettings::Get().SetConsoleClickInvisible(enabled);
                 PushSettings(); return;
             }
+            if (action == "setConsoleHighlightOnlyWhileOpen") {
+                DevToolsSettings::Get().SetConsoleHighlightOnlyWhileOpen(request.value("enabled", false));
+                console::Backend::Get().Poll(); PushSettings(); return;
+            }
+            if (action == "setConsoleHideWithMenus") {
+                DevToolsSettings::Get().SetConsoleHideWithMenus(request.value("enabled", false));
+                console::Backend::Get().Poll(); PushSettings(); return;
+            }
             if (action == "setConsoleShowInvisible") {
                 DevToolsSettings::Get().SetConsoleShowInvisible(request.value("enabled", false));
                 console::Backend::Get().Poll(); PushSettings(); return;
@@ -839,6 +847,8 @@ namespace fusiontools {
             { "autoGodMode", settings.AutoGodMode() },
             { "enhancedConsole", settings.EnhancedConsole() },
             { "consoleSelectionHighlight", settings.ConsoleSelectionHighlight() },
+            { "consoleHighlightOnlyWhileOpen", settings.ConsoleHighlightOnlyWhileOpen() },
+            { "consoleHideWithMenus", settings.ConsoleHideWithMenus() },
             { "consoleShowInvisible", settings.ConsoleShowInvisible() },
             { "consoleClickPlayer", settings.ConsoleClickPlayer() },
             { "consoleClickInvisible", settings.ConsoleClickInvisible() },

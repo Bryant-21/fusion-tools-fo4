@@ -40,6 +40,8 @@ namespace fusiontools::ui {
         Placement,
         ConsoleSession,
         ConsoleHighlight,
+        ConsoleCommands,
+        ConsoleOutput,
         Count
     };
 
