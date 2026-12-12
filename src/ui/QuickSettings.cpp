@@ -46,6 +46,8 @@ namespace fusiontools::ui {
             {"Auto god mode", "autoGodMode", "setAutoGodMode", false, false, "Enable god mode after loading a save."},
             {"Player collision  (tcl)", "playerCollision", "setPlayerCollision", true, true},
             {"Copy FormID on spawn", "copyFormIDOnSpawn", "setCopyFormIDOnSpawn"},
+            {"Character view", "characterPreview", "setCharacterPreview", false, false,
+             "Show your character beside the Weapons, Armor and Clothing pages. The game keeps running while it shows."},
             {"Log console selections", "dumpConsoleSelectionToLog", "setDumpConsoleSelectionToLog"},
             {"Log catalog requests", "logCatalogRequests", "setLogCatalogRequests"},
         };

@@ -1,3 +1,4 @@
+#include "fusionframework/Paths.h"
 #include "ActorLab.h"
 #include "ActorLabModel.h"
 #include "ui/UiText.h"
@@ -5,8 +6,7 @@
 
 namespace fusiontools::actorlab {
     Json Subgraphs(RE::Actor* actor) {
-        const auto path = std::filesystem::path(REX::FModule::GetExecutingModule().GetFileName()).parent_path() /
-            "Data" / "F4SE" / "Plugins" / "FusionTools_ActorLabSubgraphs.json";
+        const auto path = fusionframework::paths::GameRoot() / "Data" / "F4SE" / "Plugins" / "FusionTools_ActorLabSubgraphs.json";
         std::ifstream file(path);
         const auto metadata = file ? Json::parse(file, nullptr, false) : Json();
         Json report{{"success", false}, {"actor", Summary(actor)}, {"candidates", Json::array()},

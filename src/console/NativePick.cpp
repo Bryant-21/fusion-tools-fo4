@@ -67,11 +67,14 @@ namespace fusiontools::console {
         auto* cursor = RE::MenuCursor::GetSingleton();
         auto* graphics = RE::BSGraphics::State::GetSingleton();
         if (!cursor || !graphics) return {};
-        // The engine reads the menu cursor in back-buffer pixels while the console is open.
+        // The engine reads the menu cursor in back-buffer pixels while the console is open; put it back after the pick.
+        const auto savedX = cursor->cursorPosX, savedY = cursor->cursorPosY;
         cursor->cursorPosX = static_cast<std::int32_t>(x * static_cast<float>(graphics->backBufferWidth));
         cursor->cursorPosY = static_cast<std::int32_t>(y * static_cast<float>(graphics->backBufferHeight));
         static REL::Relocation<void (*)()> calculate{ ids::Console::CalculateConsolePickRefs };
         calculate();
+        cursor->cursorPosX = savedX;
+        cursor->cursorPosY = savedY;
         static REL::Relocation<RE::NiPointer<RE::NiAVObject>*> geometry{ ids::Console::NonRefPick3D };
         return {RE::Console::GetCurrentPickREFR(), geometry->get()};
     }

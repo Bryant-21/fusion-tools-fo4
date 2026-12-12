@@ -15,6 +15,7 @@
 #include "ui/Widgets.h"
 #include "ui/QuickSettings.h"
 #include "ui/ConsoleUI.h"
+#include "CharacterView.h"
 
 #include <imgui_internal.h>
 
@@ -98,7 +99,10 @@ namespace fusiontools::ui {
 
     void DevToolsUI::OnFocusChanged(bool focused) {
         if (focused) opened_ = true;
-        else nativeInput_.Reset();
+        else {
+            nativeInput_.Reset();
+            if (characterView_.exchange(false)) Post("setCharacterView", {{"active", false}});
+        }
     }
 
     void DevToolsUI::PrepareFrame() {
@@ -162,6 +166,7 @@ namespace fusiontools::ui {
 
         if (const auto settings = model.Get(Channel::Settings); settings && settings != settingsSeen_) {
             settingsSeen_ = settings;
+            characterPreview_ = w::Bool(*settings, "characterPreview");
             if (!s.settingsSeeded) {
                 s.settingsSeeded = true;
                 RestoreTextInputs(s, w::Obj(*settings, "textInputs"));
@@ -718,9 +723,9 @@ namespace fusiontools::ui {
         if (!sharedSettings) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::Translucent(theme::Sidebar));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, theme::Px(10)});
-            EaseWidth(sidebarWidth_, sidebarCollapsed_ ? kSidebarCompactWidth : kSidebarWidth);
+            EaseWidth(sidebarWidth_, SidebarCompact() ? kSidebarCompactWidth : kSidebarWidth);
             ImGui::BeginChild("##sidebar", {theme::Px(sidebarWidth_), bodyHeight}, ImGuiChildFlags_AlwaysUseWindowPadding,
-                              sidebarCollapsed_ ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
+                              SidebarCompact() ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
             ImGui::PopStyleVar();
             DrawSidebar();
             ImGui::EndChild();
@@ -731,7 +736,7 @@ namespace fusiontools::ui {
         }
 
         if (Info(s.page).pluginScoped) {
-            EaseWidth(railWidth_, railCollapsed_ ? kRailCompactWidth : kRailWidth);
+            EaseWidth(railWidth_, RailCompact() ? kRailCompactWidth : kRailWidth);
             const bool railCompact = railWidth_ < kCompactBelow;
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {theme::Px(railCompact ? 4.0F : 14.0F), theme::Px(14)});
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme::Px(8), theme::Px(8)});
@@ -773,8 +778,13 @@ namespace fusiontools::ui {
 
         auto& s = state_;
 
+        const bool characterView = !sharedSettings && characterPreview_ &&
+                                   (s.page == Page::Weapons || s.page == Page::Armor || s.page == Page::Clothing);
+        if (characterView_.exchange(characterView) != characterView) Post("setCharacterView", {{"active", characterView}});
+        // Narrowing the window's display also stops its scrim at the strip, so the character shows through clear.
+        const ImVec2 display{characterView ? frame.width * (1.0F - CharacterView::kStripWidth) : frame.width, frame.height};
         ImVec2 size = sharedSettings ? ImGui::GetContentRegionAvail() : ImVec2{};
-        if (sharedSettings || w::BeginAppWindow("##devtools", {frame.width, frame.height}, fullscreen_, {}, size)) {
+        if (sharedSettings || w::BeginAppWindow("##devtools", display, fullscreen_ || characterView, {}, size)) {
             auto* list = ImGui::GetWindowDrawList();
             const auto origin = sharedSettings ? ImGui::GetCursorScreenPos() : ImGui::GetWindowPos();
 
@@ -794,17 +804,17 @@ namespace fusiontools::ui {
                 return ImVec2{r.x1 - r.x0 - gap * 2, r.y1 - r.y0 - gap * 2};
             };
             if (!sharedSettings) {
-                EaseWidth(sidebarWidth_, sidebarCollapsed_ ? kSidebarCompactWidth : kSidebarWidth);
+                EaseWidth(sidebarWidth_, SidebarCompact() ? kSidebarCompactWidth : kSidebarWidth);
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
                 ImGui::BeginChild("##sidebar", pane(theme::Px(sidebarWidth_), true), ImGuiChildFlags_None,
-                                  sidebarCollapsed_ ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
+                                  SidebarCompact() ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
                 DrawSidebar();
                 ImGui::EndChild();
                 ImGui::PopStyleVar();
             }
 
             if (Info(s.page).pluginScoped) {
-                EaseWidth(railWidth_, railCollapsed_ ? kRailCompactWidth : kRailWidth);
+                EaseWidth(railWidth_, RailCompact() ? kRailCompactWidth : kRailWidth);
                 const bool railCompact = railWidth_ < kCompactBelow;
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme::Px(8), theme::Px(4)});
                 ImGui::BeginChild("##rail", pane(theme::Px(railWidth_), true), ImGuiChildFlags_None,

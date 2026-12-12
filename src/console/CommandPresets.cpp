@@ -1,4 +1,5 @@
 #include "console/CommandPresets.h"
+#include "GameText.h"
 #include "ui/UiText.h"
 #include <algorithm>
 #include <set>
@@ -113,7 +114,7 @@ namespace fusiontools::console {
         auto entries = entries_;
         std::stable_sort(entries.begin(), entries.end(), [](const Json& a, const Json& b) { return Fold(a["name"].get<std::string>()) < Fold(b["name"].get<std::string>()); });
         for (auto& entry : entries) { entry["custom"] = true; entry["category"] = "Saved"; }
-        return {{"presets", entries}, {"presetError", error_}, {"presetsBlocked", blocked_}, {"presetCanRecover", recoveryAllowed_}, {"presetPath", path_.string()}};
+        return {{"presets", entries}, {"presetError", error_}, {"presetsBlocked", blocked_}, {"presetCanRecover", recoveryAllowed_}, {"presetPath", PathText(path_)}};
     }
     nlohmann::json CommandPresets::Handle(const Json& request) {
         std::scoped_lock lock(mutex_);

@@ -37,7 +37,7 @@ namespace fusiontools::ui::pages {
 
     void CopyFormID(std::string_view formID) { Post("copyFormID", {{"formID", formID}}); }
 
-    void AddToSelectedActor(std::string_view formID, int count, bool inventoryItem, ImVec2 size, int ammoCount, bool spell) {
+    void AddToSelectedActor(std::string_view formID, int count, bool inventoryItem, ImVec2 size, int ammoCount, bool spell, bool equippable) {
         const auto snapshot = Model::Get().Get(Channel::ConsoleTarget);
         const auto& target = Or(snapshot);
         const auto id = SelectedNpcID(target);
@@ -45,6 +45,8 @@ namespace fusiontools::ui::pages {
             if (spell) Post("addSpell", {{"targetID", id}, {"formID", formID}});
             else Post("consoleSelectionAction", {{"operation", "addItem"}, {"targetID", id}, {"formID", formID}, {"count", count}, {"ammoCount", ammoCount}});
         }
+        if (equippable && w::Button(i18n::Text("Equip on selected actor").c_str(), !id.empty() && !formID.empty(), size))
+            Post("consoleSelectionAction", {{"operation", "addAndEquip"}, {"targetID", id}, {"formID", formID}, {"ammoCount", ammoCount}});
         const auto& reference = w::Obj(target, "reference");
         w::Wrapped(id.empty() ? i18n::Text("Select an NPC in the console to enable this action.") :
             i18n::Format("Selected: {} ({})", w::First({w::Str(reference, "name"), w::Str(reference, "editorID")}, "NPC"), id), theme::Muted);

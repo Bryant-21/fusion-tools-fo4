@@ -301,7 +301,7 @@ namespace fusiontools::console {
     void Backend::Publish() {
         nlohmann::json snapshot{{"enabled", session_.Enabled()}, {"open", session_.IsOpen()},
             {"ready", session_.Ready()}, {"loading", session_.Loading()}, {"generation", session_.Generation()},
-            {"input", session_.Input()}, {"history", session_.History()}, {"historyError", historyError_}, {"pendingOutput", session_.PendingOutput()},
+            {"input", session_.Input()}, {"history", session_.History()}, {"historyError", historyError_}, {"pendingOutput", Utf8(session_.PendingOutput())},
             {"selection", selection_}};
         snapshot["heightRatio"] = DevToolsSettings::Get().ConsoleHeightRatio();
         snapshot["hidden"] = HiddenWithMenus();
@@ -320,7 +320,7 @@ namespace fusiontools::console {
         snapshot["batch"] = {{"running", batch_.Running()}, {"cancelled", batch_.Cancelled()},
             {"submitted", batch_.Submitted()}, {"entries", nlohmann::json::array()}};
         for (const auto& entry : batch_.Entries()) snapshot["batch"]["entries"].push_back({{"command", entry.command},
-            {"status", entry.status}, {"output", entry.output}});
+            {"status", entry.status}, {"output", Utf8(entry.output)}});
         if (session_.IsOpen()) {
             // A full log is too big to rebuild per keystroke or poll.
             if (publishedOutput_ != session_.OutputRevision()) {
@@ -742,8 +742,10 @@ namespace fusiontools::console {
                     return result;
                 }
                 const auto previousHistory = session_.History();
-                if (auto command = session_.Submit(generation, request.value("requestID", std::uint64_t{0}),
-                        request.value("command", session_.Input()), userEntered)) {
+                const auto submitted = request.value("command", session_.Input());
+                if (HasFormatCode(submitted)) {
+                    message = i18n::Text("Commands cannot contain %, which the game console reads as a format code");
+                } else if (auto command = session_.Submit(generation, request.value("requestID", std::uint64_t{0}), submitted, userEntered)) {
                     if (session_.History() != previousHistory) {
                         auto& history = DevToolsService::UserConsoleHistory();
                         history.Save(session_.History());

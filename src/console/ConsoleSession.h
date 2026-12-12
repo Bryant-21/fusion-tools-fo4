@@ -10,6 +10,9 @@
 #include <utility>
 #include <vector>
 
+#include "GameText.h"
+#include "TargetedConsoleCommand.h"
+
 namespace fusiontools::console {
     inline std::string Fold(std::string_view text) {
         std::string result(text);
@@ -194,8 +197,8 @@ namespace fusiontools::console {
             std::string command, bool userEntered = false) {
             if (!Accepts(generation) || request == 0 || request <= lastRequest_) return std::nullopt;
             const auto first = command.find_first_not_of(" \t");
-            if (first == std::string::npos || command.size() > kMaxCommand ||
-                command.find_first_of("\r\n") != std::string::npos || command.find('\0') != std::string::npos) return std::nullopt;
+            if (first == std::string::npos || command.size() > kMaxCommand || command.find_first_of("\r\n") != std::string::npos ||
+                command.find('\0') != std::string::npos || HasFormatCode(command)) return std::nullopt;
             command = command.substr(first, command.find_last_not_of(" \t") - first + 1);
             lastRequest_ = request;
             if (userEntered && (history_.empty() || history_.back() != command)) {
@@ -240,7 +243,9 @@ namespace fusiontools::console {
             if (lines_.size() > kMaxOutput) lines_.pop_front();
             ++outputRevision_;
         }
-        void AddNativeLine(const std::string& text) {
+        // The engine's buffer holds code-page text; the UI, clipboard and JSON need UTF-8.
+        void AddNativeLine(std::string_view native) {
+            const auto text = Utf8(native);
             const auto folded = Fold(text);
             const bool error = folded.find("error") != std::string::npos || folded.find("unknown command") != std::string::npos ||
                 folded.find("not found") != std::string::npos || folded.find("invalid") != std::string::npos;

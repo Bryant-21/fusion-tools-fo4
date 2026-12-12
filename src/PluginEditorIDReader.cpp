@@ -1,4 +1,5 @@
 #include "PluginEditorIDReader.h"
+#include "GameText.h"
 
 #include <zlib.h>
 
@@ -169,13 +170,13 @@ namespace fusiontools {
         const auto fileSize = std::filesystem::file_size(a_source.path, fileError);
         if (fileError) {
             result.error = std::format(
-                "cannot stat {}: {}", a_source.path.string(), fileError.message());
+                "cannot stat {}: {}", PathText(a_source.path), fileError.message());
             return result;
         }
 
         std::ifstream stream(a_source.path, std::ios::binary);
         if (!stream) {
-            result.error = std::format("cannot open {}", a_source.path.string());
+            result.error = std::format("cannot open {}", PathText(a_source.path));
             return result;
         }
 
@@ -202,7 +203,7 @@ namespace fusiontools {
             const auto payloadOffset = headerOffset + sizeof(header);
             if (payloadOffset + header.dataSize > fileSize) {
                 result.error = std::format(
-                    "record at 0x{:X} exceeds {}", payloadOffset, a_source.path.string());
+                    "record at 0x{:X} exceeds {}", payloadOffset, PathText(a_source.path));
                 return result;
             }
             headerOffset = payloadOffset + header.dataSize;

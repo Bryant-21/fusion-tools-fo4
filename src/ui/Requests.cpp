@@ -84,6 +84,7 @@ namespace fusiontools::ui::req {
             request["hideTestRecords"] = flag("hideTestEquipmentRecords");
             request["hideCreatureRecords"] = flag("hideCreatureEquipmentRecords");
             request["hideUnplayableRecords"] = flag("hideUnplayableEquipmentRecords");
+            request["hideCutRecords"] = flag("hideCutEquipmentRecords");
         }
         return request;
     }

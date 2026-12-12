@@ -3,13 +3,17 @@
 #include <Windows.h>
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace fusiontools::ui {
     namespace {
+        // Null when no text could be read (busy, no text, too long, invalid UTF-16), so a paste can tell that from empty text.
         const char* ReadClipboard(ImGuiContext*) {
             auto& input = *static_cast<ConsoleInput*>(ImGui::GetPlatformIO().Platform_ClipboardUserData);
             input.clipboard.clear();
-            if (!OpenClipboard(GetForegroundWindow())) return input.clipboard.c_str();
+            input.clipboardTooLong = false;
+            if (!OpenClipboard(GetForegroundWindow())) return nullptr;
+            bool read = false;
             const auto memory = GetClipboardData(CF_UNICODETEXT);
             const auto* wide = memory ? static_cast<const wchar_t*>(GlobalLock(memory)) : nullptr;
             if (wide) {
@@ -17,31 +21,19 @@ namespace fusiontools::ui {
                 const auto length = wcsnlen_s(wide, std::min<std::size_t>(capacity, 131073));
                 if (length < capacity && length <= 131072) {
                     const auto count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, static_cast<int>(length), nullptr, 0, nullptr, nullptr);
+                    read = length == 0 || count > 0;
                     if (count > 0) {
                         input.clipboard.resize(static_cast<std::size_t>(count));
                         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, static_cast<int>(length), input.clipboard.data(), count, nullptr, nullptr);
                     }
-                }
+                } else input.clipboardTooLong = capacity > 131073;
                 GlobalUnlock(memory);
             }
             CloseClipboard();
-            return input.clipboard.c_str();
+            return read ? input.clipboard.c_str() : nullptr;
         }
         void WriteClipboard(ImGuiContext*, const char* text) {
-            if (!text) return;
-            const auto owner = GetForegroundWindow();
-            if (!owner) return; // EmptyClipboard with a null owner would discard data before Set fails.
-            const auto count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
-            if (count <= 0) return;
-            const auto memory = GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(count) * sizeof(wchar_t));
-            if (!memory) return;
-            auto* wide = static_cast<wchar_t*>(GlobalLock(memory));
-            if (!wide) { GlobalFree(memory); return; }
-            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, wide, count);
-            GlobalUnlock(memory);
-            if (!OpenClipboard(owner)) { GlobalFree(memory); return; }
-            if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
-            CloseClipboard();
+            if (text) WriteClipboardText(text);
         }
         void Modifiers(ImGuiContext* context, ImGuiContextHook* hook) {
             auto& input = *static_cast<ConsoleInput*>(hook->UserData);
@@ -98,6 +90,26 @@ namespace fusiontools::ui {
                 io.AddKeyEvent(ImGuiMod_Super, input.leftSuper || input.rightSuper);
             }
         }
+    }
+    bool WriteClipboardText(std::string_view text) {
+        const auto owner = GetForegroundWindow();
+        // EmptyClipboard with a null owner would discard data before Set fails.
+        if (!owner || text.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
+        const auto size = static_cast<int>(text.size());
+        const auto count = size == 0 ? 0 : MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
+        if (size != 0 && count <= 0) return false;
+        const auto memory = GlobalAlloc(GMEM_MOVEABLE, (static_cast<SIZE_T>(count) + 1) * sizeof(wchar_t));
+        if (!memory) return false;
+        auto* wide = static_cast<wchar_t*>(GlobalLock(memory));
+        if (!wide) { GlobalFree(memory); return false; }
+        if (count > 0) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, wide, count);
+        wide[count] = L'\0';
+        GlobalUnlock(memory);
+        if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
+        const bool stored = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+        if (!stored) GlobalFree(memory);
+        CloseClipboard();
+        return stored;
     }
     void ConsoleInput::Install(bool nativeClipboard, bool modifierFix) {
         const auto* context = ImGui::GetCurrentContext();

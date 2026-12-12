@@ -612,7 +612,7 @@ namespace fusiontools::ui::pages {
                         {"creatures", "spawnCreature"}, {"weathers", "forceWeather"}, {"interiors", "teleportInteriorCell"},
                         {"exteriorCells", "teleportExteriorCell"}, {"worldspaces", "teleportWorldspace"}, {"spells", "addSpell"}};
                     const bool inventory = kind == "ammo" || kind == "aid" || kind == "misc" || kind == "keys" || kind == "books" ||
-                                           kind == "weapons" || kind == "armor";
+                                           kind == "weapons" || kind == "armor" || kind == "clothing";
                     const auto found = actions.find(kind);
                     Post(inventory ? "addItem" : found != actions.end() ? found->second.c_str() : "spawnForm", {{"formID", formID}, {"count", 1}});
                 }

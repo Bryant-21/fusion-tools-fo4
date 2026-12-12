@@ -45,6 +45,9 @@ namespace fusiontools::ui {
         void DrawPage();
         void DrawStatusBar(const fusionui::FrameContext& frame);
         void DrawModernBody(ImVec2 origin, ImVec2 size, bool sharedSettings);
+        // The character view needs the room: both panels narrow while it shows, without changing the saved choice.
+        bool SidebarCompact() const { return sidebarCollapsed_ || characterView_; }
+        bool RailCompact() const { return railCollapsed_ || characterView_; }
 
         UiState state_;
         plugins::Rail rail_;
@@ -57,6 +60,9 @@ namespace fusiontools::ui {
         bool sidebarCollapsed_{false};
         bool railCollapsed_{false};
         bool fullscreen_{false};
+        bool characterPreview_{false};
+        // Last state sent to the game; written from Draw and from OnFocusChanged.
+        std::atomic<bool> characterView_{false};
         std::string lastPlugin_{"*"};  // "*" = All plugins
         float railWidth_{0.0F};  // unscaled
         float sidebarWidth_{0.0F};  // unscaled

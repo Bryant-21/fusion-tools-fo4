@@ -153,7 +153,7 @@ namespace fusiontools {
         // also match a SeventySix.esm record.
         constexpr std::uint32_t kVanillaControlRaceFormId = 0x00013746;  // HumanRace
 
-        // ActorState::GetMoveModeForMaxSpeed (1.10.155 RVA 0xe22e50) masks moveMode with 0xF3F and ORs in one gait bit,
+        // ActorState::GetMoveModeForMaxSpeed masks moveMode with 0xF3F and ORs in one gait bit,
         // indexed by ActorPackage::preferredSpeed (0=Walk 1=Jog 2=Run 3=FastWalk):
         //     index 0 -> 0x40    index 1 -> 0x1000    index 2 -> 0x80    index 3 -> 0x2000
         const char* GaitOfMoveMode(std::uint32_t a_moveMode)
@@ -168,7 +168,7 @@ namespace fusiontools {
             }
         }
 
-        // AIProcess::CalculateMoveMode (1.10.155 RVA 0xe3bad0) applies the package's preferredSpeed only when this bit of
+        // AIProcess::CalculateMoveMode applies the package's preferredSpeed only when this bit of
         // modifiedPackageFlag is set; otherwise the actor keeps its current mode.
         constexpr std::uint32_t kPackageOverridesSpeed = 1u << 13;
 
@@ -385,11 +385,9 @@ namespace fusiontools {
             // GetActiveContourFromHolder derives a (SubgraphIdentifier, state-machine name) pair from the holder, finds the
             // AnimationSpeedInformation by identifier, then calls GetContourForStateMachine(name, out): the contour is keyed by
             // state-machine name. Only that last call is one function on both builds (487132 / 2257825). AE merged the first
-            // step into one callee, called here by RVA; OG repeats it: holder vfunc 04 for the manager, then VisitActiveGraph
+            // step into one callee with an AE-only id; OG repeats it: holder vfunc 04 for the manager, then VisitActiveGraph
             // with the lambda's captures { bool* found, SubgraphIdentifier*, BSFixedString* }.
-            constexpr std::uintptr_t kGetContourKeyRVA = 0x8058D0;  // AddrLib NG id 2214291
-            const auto runtime = REX::FModule::GetExecutingModule().GetFileVersion();
-            if (runtime == F4SE::RUNTIME_1_10_163 || runtime == F4SE::RUNTIME_1_11_221) {
+            if (ids::CallSitesMeasured()) {
                 RE::SubgraphIdentifier subgraph{ 0 };
                 RE::BSFixedString stateMachine{};
                 bool keyed = false;
@@ -404,10 +402,9 @@ namespace fusiontools {
                         visitActiveGraph(manager.get(), &functor);
                     }
                 } else {
-                    using ContourKeyFn = bool (*)(const void*, RE::SubgraphIdentifier*,
-                        RE::BSFixedString*);
-                    keyed = reinterpret_cast<ContourKeyFn>(moduleBase + kGetContourKeyRVA)(
-                        holder, &subgraph, &stateMachine);
+                    static REL::Relocation<bool (*)(const void*, RE::SubgraphIdentifier*, RE::BSFixedString*)> contourKey{
+                        ids::BSAnimationGraphManager::ContourKeyAE };
+                    keyed = contourKey(holder, &subgraph, &stateMachine);
                 }
                 if (keyed) {
                     out += std::format("  key=[subgraph={:#x} sm='{}']", subgraph.identifier,
@@ -420,8 +417,8 @@ namespace fusiontools {
             if (getActiveContour(holder, &contour) && contour) {
                 const auto* base = reinterpret_cast<const std::byte*>(contour);
 
-                // The contour's class (SpeedSampled, Collection or IndividualClip), logged as a module-relative vtable address since
-                // the PDB's vtable RVAs are OG-space. The image base comes from a resolved relocation (address() - offset()).
+                // The contour's class (SpeedSampled, Collection or IndividualClip), logged as a module-relative vtable
+                // address. The image base comes from a resolved relocation (address() - offset()).
                 const void* vtable{};
                 std::memcpy(&vtable, base, sizeof(vtable));
                 out += std::format(" vtbl={:#x}",
@@ -729,7 +726,9 @@ namespace fusiontools {
             reinterpret_cast<AnyFn>(&VisitNode),
         };
 
-        bool CollectActiveClips(RE::TESObjectREFR* a_refr, ClipVisitor& a_visitor)
+        // a_use runs under the graph lock: the visitor's names point into nodes the update may retire once it is released.
+        template <class Use>
+        bool CollectActiveClips(RE::TESObjectREFR* a_refr, ClipVisitor& a_visitor, Use&& a_use)
         {
             RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
             const auto* holder = static_cast<const RE::IAnimationGraphManagerHolder*>(a_refr);
@@ -761,6 +760,7 @@ namespace fusiontools {
             a_visitor.count = 0;
             a_visitor.locomotionCount = 0;
             Descend(std::addressof(a_visitor), root);
+            a_use();
             return true;
         }
 
@@ -797,28 +797,29 @@ namespace fusiontools {
             }
 
             ClipVisitor visitor{};
-            if (!CollectActiveClips(a_refr, visitor)) {
-                return;
-            }
-
-            const auto signature = Signature(formId, visitor);
-            auto& cached = g_clipSignatures[formId % kClipSlots];
-            if (cached.exchange(signature, std::memory_order_relaxed) == signature) {
-                return;
-            }
-
-            auto* race = a_actor->race;
-            REX::INFO("Clip [{:08X}] race=[{:08X}] active={}", formId,
-                race ? race->GetFormID() : 0, visitor.count);
-            for (std::size_t i = 0; i < visitor.count; ++i) {
-                const auto& clip = visitor.clips[i];
-                REX::INFO("                 '{}'  anim='{}'  playback={:.2f}  behavior='{}'",
-                    Text(clip.node), Text(clip.animation), clip.playbackSpeed,
-                    Text(clip.behavior));
-            }
-            for (std::size_t i = 0; i < visitor.locomotionCount; ++i) {
-                REX::INFO("GaitNode [{:08X}] '{}'", formId,
-                    Text(visitor.locomotionNodes[i]));
+            std::vector<std::string> lines;
+            CollectActiveClips(a_refr, visitor, [&] {
+                const auto signature = Signature(formId, visitor);
+                auto& cached = g_clipSignatures[formId % kClipSlots];
+                if (cached.exchange(signature, std::memory_order_relaxed) == signature) {
+                    return;
+                }
+                auto* race = a_actor->race;
+                lines.push_back(std::format("Clip [{:08X}] race=[{:08X}] active={}", formId,
+                    race ? race->GetFormID() : 0, visitor.count));
+                for (std::size_t i = 0; i < visitor.count; ++i) {
+                    const auto& clip = visitor.clips[i];
+                    lines.push_back(std::format("                 '{}'  anim='{}'  playback={:.2f}  behavior='{}'",
+                        Text(clip.node), Text(clip.animation), clip.playbackSpeed,
+                        Text(clip.behavior)));
+                }
+                for (std::size_t i = 0; i < visitor.locomotionCount; ++i) {
+                    lines.push_back(std::format("GaitNode [{:08X}] '{}'", formId,
+                        Text(visitor.locomotionNodes[i])));
+                }
+            });
+            for (const auto& line : lines) {
+                REX::INFO("{}", line);
             }
         }
 

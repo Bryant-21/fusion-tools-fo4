@@ -112,7 +112,6 @@ namespace {
             a_message->type == F4SE::MessagingInterface::kNewGame) {
             fusiontools::placement::Cancel();
             fusiontools::ActorLab::Reset();
-            fusiontools::DevToolsService::Get().ResetPlayerCollisionState();
             // Persistent references differ per save; the catalog index is rebuilt on next use.
             fusiontools::DevToolsService::Get().InvalidateCatalogIndex();
         }

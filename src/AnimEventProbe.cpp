@@ -28,13 +28,12 @@ namespace fusiontools {
 
         // The console clears its pick ref when it closes, so latch the last selection to keep watching after that.
         std::atomic_uint32_t g_watched{ 0 };
-        std::atomic_uint64_t g_pollTick{ 0 };
         // Non-zero while the panel's spawn is watched, so a stale prid cannot steal the watch back.
         std::atomic_uint32_t g_watchBase{ 0 };
         std::atomic_uint32_t g_pinMisses{ 0 };
         constexpr std::uint32_t kPinGraceMisses = 8;
 
-        // Walks the process lists: call only from the throttled poll, never per animation event.
+        // Walks the process lists, which the main thread resizes: call only from the main-thread poll.
         std::uint32_t ResolveNewestSpawn(std::uint32_t a_baseFormID)
         {
             auto* lists = RE::ProcessLists::GetSingleton();
@@ -129,18 +128,6 @@ namespace fusiontools {
                 reinterpret_cast<std::uintptr_t>(a_holder) - kHolderOffset);
             const char* name = a_eventName.empty() ? "<empty>" : a_eventName.c_str();
 
-            if (logAttackData && refr->GetFormID() == 0x14) {
-                std::string lower{ name };
-                std::transform(lower.begin(), lower.end(), lower.begin(),
-                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (lower.find("stagger") != std::string::npos ||
-                    lower.find("knock") != std::string::npos ||
-                    lower.find("getup") != std::string::npos ||
-                    lower.find("recoil") != std::string::npos) {
-                    REX::INFO("PlayerReaction {} -> {}", name, handled ? "accepted" : "REFUSED");
-                }
-            }
-
             if (logAnimationEvents && !g_everFired.exchange(true, std::memory_order_relaxed)) {
                 REX::INFO("AnimEvent hook is LIVE - first event '{}' on [{:08X}]", name, refr->GetFormID());
             }
@@ -186,42 +173,6 @@ namespace fusiontools {
                             race ? race->GetFormID() : 0, name,
                             handled ? "accepted" : "REFUSED",
                             IsLocomotionHandshake(name) ? "  gait" : "");
-                    }
-                }
-            }
-
-            // prid sets the console's current ref; a crosshair click sets the pick ref. Resolving either takes the handle-manager
-            // lock, and this hook runs per event on several threads: polling it every call hangs the game.
-            if ((g_pollTick.fetch_add(1, std::memory_order_relaxed) & 0x3F) == 0) {
-                const auto pinnedBase = g_watchBase.load(std::memory_order_relaxed);
-                const auto spawned = ResolveNewestSpawn(pinnedBase);
-                if (spawned != 0) {
-                    g_pinMisses.store(0, std::memory_order_relaxed);
-                    const auto previous =
-                        g_watched.exchange(spawned, std::memory_order_relaxed);
-                    if (logAnimationEvents && previous != spawned) {
-                        REX::INFO(
-                            "AnimEvent now watching spawned [{:08X}] (base {:08X})",
-                            spawned,
-                            pinnedBase);
-                    }
-                } else {
-                    // Not on the first miss: a just-spawned actor takes a moment to reach the process lists.
-                    if (pinnedBase != 0 &&
-                        g_pinMisses.fetch_add(1, std::memory_order_relaxed) >= kPinGraceMisses) {
-                        g_watchBase.store(0, std::memory_order_relaxed);
-                        if (logAnimationEvents) {
-                            REX::INFO("AnimEvent spawn pin released; back to console selection");
-                        }
-                    } else if (pinnedBase != 0) {
-                        return handled;
-                    }
-                    auto handle = RE::Console::GetCurrentPickREFR();
-                    if (!handle) {
-                        handle = RE::Console::GetPickRef();
-                    }
-                    if (auto selected = handle.get(); selected) {
-                        g_watched.store(selected->GetFormID(), std::memory_order_relaxed);
                     }
                 }
             }
@@ -390,9 +341,8 @@ namespace fusiontools {
                 return;
             }
             REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSAnimationGraphManager[0] };
-            g_origGraphEvent.store(
-                vtbl.write_vfunc(1, &ProcessGraphEventHook),
-                std::memory_order_relaxed);
+            g_origGraphEvent.store(reinterpret_cast<const std::uintptr_t*>(vtbl.address())[1], std::memory_order_relaxed);
+            vtbl.write_vfunc(1, &ProcessGraphEventHook);
             REX::INFO("GraphEvent probe installed");
         }
     }
@@ -406,22 +356,62 @@ namespace fusiontools {
         }
     }
 
+    void AnimEventProbe::Poll()
+    {
+        const auto& settings = DevToolsSettings::Get();
+        const bool logAnimationEvents = settings.LogAnimationEvents();
+        if (!logAnimationEvents && !settings.LogAttackData()) {
+            return;
+        }
+        const auto pinnedBase = g_watchBase.load(std::memory_order_relaxed);
+        const auto spawned = ResolveNewestSpawn(pinnedBase);
+        if (spawned != 0) {
+            g_pinMisses.store(0, std::memory_order_relaxed);
+            const auto previous = g_watched.exchange(spawned, std::memory_order_relaxed);
+            if (logAnimationEvents && previous != spawned) {
+                REX::INFO("AnimEvent now watching spawned [{:08X}] (base {:08X})", spawned, pinnedBase);
+            }
+            return;
+        }
+        if (pinnedBase != 0) {
+            // Not on the first miss: a just-spawned actor takes a moment to reach the process lists.
+            if (g_pinMisses.fetch_add(1, std::memory_order_relaxed) < kPinGraceMisses) {
+                return;
+            }
+            g_watchBase.store(0, std::memory_order_relaxed);
+            if (logAnimationEvents) {
+                REX::INFO("AnimEvent spawn pin released; back to console selection");
+            }
+        }
+        // prid sets the console's current ref; a crosshair click sets the pick ref.
+        auto handle = RE::Console::GetCurrentPickREFR();
+        if (!handle) {
+            handle = RE::Console::GetPickRef();
+        }
+        if (auto selected = handle.get(); selected) {
+            g_watched.store(selected->GetFormID(), std::memory_order_relaxed);
+        }
+    }
+
     void AnimEventProbe::Install()
     {
         if (g_original.load(std::memory_order_relaxed) != 0) {
             return;
         }
 
+        // Each original is stored before its slot is written: an Actor Lab recording installs these mid-game, a job thread can
+        // enter the hook at once, and the hook skips a null original.
         REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::Actor[kHolderVTableIndex] };
-        g_original.store(
-            vtbl.write_vfunc(kNotifyVFuncIndex, &NotifyAnimationGraphImplHook),
-            std::memory_order_relaxed);
+        g_original.store(reinterpret_cast<const std::uintptr_t*>(vtbl.address())[kNotifyVFuncIndex], std::memory_order_relaxed);
+        vtbl.write_vfunc(kNotifyVFuncIndex, &NotifyAnimationGraphImplHook);
 
         REX::INFO("FusionTools AnimEventProbe installed");
 
         InstallGraphEventProbe();
         static PlayerHitSink hitSink;
-        RE::TESHitEvent::GetEventSource()->RegisterSink(&hitSink);
+        if (auto* source = RE::TESHitEvent::GetEventSource()) {
+            source->RegisterSink(&hitSink);
+        }
         REX::INFO("Hit probe v2 installed: resolves actor handles; logs player incoming/outgoing hits and hit-reaction events");
     }
 

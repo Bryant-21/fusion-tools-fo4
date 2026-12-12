@@ -35,33 +35,32 @@ namespace fusiontools {
         //          -> BGSAnimationSystemUtils::GatherAnimationSubGraph   AE 0xe134a0
         // GatherAnimationSubGraph scores keyword forms against each RACE subgraph block and writes back the winning ids.
         // OG addresses were matched by call shape, never by position: BGSAnimationSystemUtils gained five functions between
-        // the builds. Pairs are { OG 1.10.163, AE 1.11.221 }; OG is the 1.10.155 PDB address + 0x10.
-        constexpr ids::RuntimeRva kFuncGatherSubGraph{ 0xF91D20, 0xE134A0 };
-        constexpr ids::RuntimeRva kCallGatherWeapon{ 0xE63F27, 0xD2823C };   // in IsWeaponAnimationChangeNecessary
-        constexpr ids::RuntimeRva kCallGatherDefault{ 0xE63D7C, 0xD2812C };  // in IsDefaultAnimationChangeNecessary
+        // the builds. Each site is its function's { OG, AE } ids plus the offset into it, checked on 1.10.163, 1.11.221 and 1.11.240.
+        constexpr ids::RuntimeRva kFuncGatherSubGraph{ REL::ID({ 516584, 2236384 }) };
+        constexpr ids::RuntimeRva kCallGatherWeapon{ REL::ID({ 331808, 2232157 }), 0xA7, 0x8C };   // in IsWeaponAnimationChangeNecessary
+        constexpr ids::RuntimeRva kCallGatherDefault{ REL::ID({ 1316225, 2232156 }), 0x6C, 0x5C };  // in IsDefaultAnimationChangeNecessary
 
         // Hooked at call sites, never entries: this fork's write_jmp5 decodes the five bytes already at the address as a
-        // jmp rel32, which is right for an E8 site and garbage for a prologue. Address Library ids 2231758 and 2236393
-        // resolve to 0xcfe150 and 0xe13e40 on 1.11.221, confirming both functions.
+        // jmp rel32, which is right for an E8 site and garbage for a prologue.
         // RequestLoadAnimationsForWeaponChange early-outs at 0xcfe16e without a high process, so a fresh idle creature may
         // never take it; 3D load binds graphs through InitializeActorInstant, hence all eleven of its call sites.
-        constexpr ids::RuntimeRva kFuncRequestLoadAnims{ 0xE38DC0, 0xCFE150 };   // AddrLib 666002 / 2231758
-        // OG has no RemoveAllObjectsWorn site (og 0): there it calls HandleItemEquip, whose site is hooked.
-        constexpr ids::RuntimeRva kCallRequestLoadAnims[] = { { 0xD7EBB3, 0xC683D3 }, { 0, 0xC78D4C } };
+        constexpr ids::RuntimeRva kFuncRequestLoadAnims{ REL::ID({ 666002, 2231758 }) };
+        // OG has no RemoveAllObjectsWorn site (OG id 0): there it calls HandleItemEquip, whose site is hooked.
+        constexpr ids::RuntimeRva kCallRequestLoadAnims[] = { { REL::ID({ 164912, 2229781 }), 0x93, 0x93 }, { REL::ID({ 0, 2229947 }), 0, 0x3AC } };
 
-        constexpr ids::RuntimeRva kFuncInitActorInstant{ 0xF925F0, 0xE13E40 };   // AddrLib 672857 / 2236393
+        constexpr ids::RuntimeRva kFuncInitActorInstant{ REL::ID({ 672857, 2236393 }) };
         constexpr ids::RuntimeRva kCallInitActorInstant[] = {
-            { 0xFCB62, 0x2D5B24 },   // TES::FinishLoadGame
-            { 0x52F473, 0x5FC9F3 },  // Script::ReloadAnimationGraphs
-            { 0xD790FB, 0xC6222F },  // Actor::Resurrect
-            { 0xDBC7ED, 0xCAA87D },  // Actor::ModifyInitialAnimationStateImpl
-            { 0xE0ED94, 0xCDBF7E },  // Actor::StopInteractingQuick
-            { 0xE28EAC, 0xCEF9FE },  // AIProcess::InitActorAnimPose
-            { 0xE3880D, 0xCFDAEF },  // AIProcess::LoadInstantInteractionAnimations
-            { 0xE3895E, 0xCFDC43 },  // AIProcess::PerformInstantInteractionAnimationIfQueued
-            { 0xE9CEBC, 0xD5846A },  // PlayerCharacter::FastTravel
-            { 0xEBBFB6, 0xD79515 },  // PlayerCharacter::SwitchBehaviorGraph
-            { 0xF9295C, 0xE142A2 },  // BGSAnimationSystemUtils::CheckActorAfterLoadAndInitializeIfNecessary
+            { REL::ID({ 268378, 2192108 }), 0x322, 0x324 },   // TES::FinishLoadGame
+            { REL::ID({ 254125, 2205691 }), 0x3D3, 0x393 },  // Script::ReloadAnimationGraphs
+            { REL::ID({ 1399519, 2229722 }), 0x3AB, 0x3AF },  // Actor::Resurrect
+            { REL::ID({ 825615, 2230455 }), 0x5D, 0x5D },  // Actor::ModifyInitialAnimationStateImpl
+            { REL::ID({ 129904, 2231227 }), 0x2F4, 0x36E },  // Actor::StopInteractingQuick
+            { REL::ID({ 903402, 2231537 }), 0x19C, 0x1CE },  // AIProcess::InitActorAnimPose
+            { REL::ID({ 920947, 2231749 }), 0xCD, 0xCF },  // AIProcess::LoadInstantInteractionAnimations
+            { REL::ID({ 468342, 2231750 }), 0x10E, 0x113 },  // AIProcess::PerformInstantInteractionAnimationIfQueued
+            { REL::ID({ 746423, 2232917 }), 0x44C, 0x4CA },  // PlayerCharacter::FastTravel
+            { REL::ID({ 1209774, 2233239 }), 0x726, 0x375 },  // PlayerCharacter::SwitchBehaviorGraph
+            { REL::ID({ 724919, 2236394 }), 0x7C, 0x142 },  // BGSAnimationSystemUtils::CheckActorAfterLoadAndInitializeIfNecessary
         };
 
         // Only bystanders are capped: one cell load fires InitializeActorInstant for every actor in it.
@@ -466,9 +465,9 @@ namespace fusiontools {
                 return false;
             }
 
-            a_original.store(
-                REL::GetTrampoline().write_call<5>(site, reinterpret_cast<std::uintptr_t>(a_hook)),
-                std::memory_order_relaxed);
+            // Stored before the call is patched: the probe can be installed mid-game, and the hook skips a null original.
+            a_original.store(base + targetRVA, std::memory_order_relaxed);
+            REL::GetTrampoline().write_call<5>(site, reinterpret_cast<std::uintptr_t>(a_hook));
             REX::INFO("WeaponGraph hooked {} (call at RVA {:#x} -> {:#x})", a_label, a_callRVA, targetRVA);
             return true;
         }
@@ -553,11 +552,9 @@ namespace fusiontools {
             return;
         }
 
-        const auto runtime = REX::FModule::GetExecutingModule().GetFileVersion();
-        if (runtime != F4SE::RUNTIME_1_10_163 && runtime != F4SE::RUNTIME_1_11_221) {
-            REX::INFO(
-                "WeaponGraph probe disabled on runtime {}; call-site hooks are verified only for 1.10.163 and 1.11.221",
-                runtime.string());
+        if (!ids::CallSitesMeasured()) {
+            REX::INFO("WeaponGraph probe disabled on runtime {}; call-site hooks need OG 1.10.163 or AE 1.11.221+",
+                REX::FModule::GetExecutingModule().GetFileVersion().string());
             return;
         }
 

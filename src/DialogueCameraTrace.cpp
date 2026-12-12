@@ -4,6 +4,7 @@
 
 #include "DevToolsService.h"
 #include "GameIDs.h"
+#include "GameText.h"
 
 #include "fusionframework/Paths.h"
 
@@ -18,7 +19,7 @@ namespace fusiontools {
         // Menu and topic events are rarer and usually fire before the camera starts, so they wait longer.
         constexpr double kEventPrerollSeconds = 5.0;
 
-        // DialogueCameraState's own members after ThirdPersonState, from the 1.10.155 PDB.
+        // DialogueCameraState's own members after ThirdPersonState.
         // DialogueCameraState::Update reads them at these offsets on 1.10.163 and 1.11.240.
         struct DialogueCameraData {
             float              cameraTimer;                // 138
@@ -72,7 +73,7 @@ namespace fusiontools {
         };
         static_assert(sizeof(Spring) == 0x1C);
 
-        // BGSCameraShotContext from the 1.10.155 PDB. The node, spring, yaw/pitch and offset reads match
+        // BGSCameraShotContext. The node, spring, yaw/pitch and offset reads match
         // BGSCameraShot::Update/GetTargetPos on 1.10.163 and 1.11.240.
         struct CameraShotContext {
             Spring              locationSpring;           // 000
@@ -578,7 +579,7 @@ namespace fusiontools {
                 out_.open(path_, std::ios::out | std::ios::trunc);
                 if (!out_) {
                     failed_ = true;
-                    REX::WARN("FusionTools dialogue camera trace: cannot write {}; trace stopped", path_.string());
+                    REX::WARN("FusionTools dialogue camera trace: cannot write {}; trace stopped", PathText(path_));
                     return;
                 }
                 Csv header(true);
@@ -595,13 +596,13 @@ namespace fusiontools {
                     Write(row.text);
                 }
                 preroll_.clear();
-                REX::INFO("FusionTools dialogue camera trace: recording {}", path_.string());
+                REX::INFO("FusionTools dialogue camera trace: recording {}", PathText(path_));
             }
 
             void Close()
             {
                 out_.close();
-                REX::INFO("FusionTools dialogue camera trace: closed {}", path_.string());
+                REX::INFO("FusionTools dialogue camera trace: closed {}", PathText(path_));
             }
 
             std::ofstream                     out_;
@@ -641,6 +642,6 @@ namespace fusiontools {
             topics->RegisterSink(&recorder);
         }
         REX::INFO("FusionTools dialogue camera trace armed; CSVs go to {}",
-            (fusionframework::paths::DataDir("FusionTools") / "DialogueCamera").string());
+            PathText(fusionframework::paths::DataDir("FusionTools") / "DialogueCamera"));
     }
 }

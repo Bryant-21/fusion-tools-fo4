@@ -1,3 +1,4 @@
+#include "fusionframework/FormLookup.h"
 #include "fusionframework/Paths.h"
 #include "DevToolsService.h"
 #include "DevToolsSettings.h"
@@ -6,6 +7,7 @@
 #include "GameText.h"
 #include "ItemFlags.h"
 #include "SearchQuery.h"
+#include "TargetedConsoleCommand.h"
 #include "ui/UiText.h"
 #include "console/CommandPresets.h"
 #include "console/CommandHistory.h"
@@ -95,6 +97,34 @@ namespace fusiontools {
             if (auto* weapon = a_form->As<RE::TESObjectWEAP>())
                 result["weaponFlags"] = itemflags::Weapon(weapon->weaponData.flags.underlying());
             return result;
+        }
+
+        // Saved ids carry the load order they were made in; the plugin named beside them finds the form after a change.
+        void Relocate(nlohmann::json& a_entry, const char* a_key, const nlohmann::json& a_summary)
+        {
+            if (!a_entry.is_object() || !a_summary.is_object() || !a_entry.contains(a_key) || !a_entry[a_key].is_string()) {
+                return;
+            }
+            const auto plugin = a_summary.value("plugin", "");
+            const auto text = a_entry[a_key].get<std::string>();
+            std::uint32_t saved = 0;
+            if (plugin.empty() || plugin == "<dynamic>" ||
+                std::from_chars(text.data(), text.data() + text.size(), saved, 16).ec != std::errc{}) {
+                return;
+            }
+            if (const auto formID = fusionframework::forms::LookupFormID(saved, plugin)) {
+                a_entry[a_key] = FormIDString(formID);
+            }
+        }
+
+        void Relocate(nlohmann::json& a_entry, const char* a_key, const char* a_summaryKey)
+        {
+            if (!a_entry.is_object() || !a_entry.contains(a_summaryKey)) {
+                return;
+            }
+            auto& summary = a_entry[a_summaryKey];
+            Relocate(summary, "formID", summary);
+            Relocate(a_entry, a_key, summary);
         }
 
         nlohmann::json Failure(std::string a_action, std::string a_message)
@@ -232,6 +262,18 @@ namespace fusiontools {
             }
         }
 
+        // The UI sends every number as a double; casting one outside T's range is undefined.
+        template <class T>
+        std::optional<T> InRange(const nlohmann::json& a_value)
+        {
+            const auto value = a_value.get<double>();
+            if (!std::isfinite(value) || value < static_cast<double>(std::numeric_limits<T>::min()) ||
+                value > static_cast<double>(std::numeric_limits<T>::max())) {
+                return std::nullopt;
+            }
+            return static_cast<T>(value);
+        }
+
         bool SetSettingValue(RE::Setting& a_setting, const nlohmann::json& a_value)
         {
             using Type = RE::Setting::SETTING_TYPE;
@@ -245,17 +287,29 @@ namespace fusiontools {
                     }
                     return true;
                 case Type::kChar:
-                    a_setting.SetChar(static_cast<char>(a_value.get<std::int32_t>()));
-                    return true;
+                    if (const auto value = InRange<std::int8_t>(a_value)) {
+                        a_setting.SetChar(static_cast<char>(*value));
+                        return true;
+                    }
+                    return false;
                 case Type::kUChar:
-                    a_setting.SetUChar(static_cast<std::uint8_t>(a_value.get<std::uint32_t>()));
-                    return true;
+                    if (const auto value = InRange<std::uint8_t>(a_value)) {
+                        a_setting.SetUChar(*value);
+                        return true;
+                    }
+                    return false;
                 case Type::kInt:
-                    a_setting.SetInt(a_value.get<std::int32_t>());
-                    return true;
+                    if (const auto value = InRange<std::int32_t>(a_value)) {
+                        a_setting.SetInt(*value);
+                        return true;
+                    }
+                    return false;
                 case Type::kUInt:
-                    a_setting.SetUInt(a_value.get<std::uint32_t>());
-                    return true;
+                    if (const auto value = InRange<std::uint32_t>(a_value)) {
+                        a_setting.SetUInt(*value);
+                        return true;
+                    }
+                    return false;
                 case Type::kFloat: {
                     const auto value = a_value.get<float>();
                     if (!std::isfinite(value)) {
@@ -333,13 +387,26 @@ namespace fusiontools {
             { "favorites", nlohmann::json::array() },
             { "favoriteCommands", nlohmann::json::array() },
         };
+        const auto path = StatePath();
+        bool unreadable = false;
         try {
-            std::ifstream input(StatePath());
+            std::ifstream input(path);
             if (input) {
-                input >> loaded;
+                auto parsed = nlohmann::json::parse(input);
+                unreadable = !parsed.is_object();
+                if (!unreadable) loaded = std::move(parsed);
             }
         } catch (const std::exception& error) {
+            unreadable = true;
             REX::WARN("FusionTools could not load user state: {}", error.what());
+        }
+        if (unreadable) {
+            // The next save replaces the file, so keep the unreadable one for repair.
+            auto kept = path;
+            kept += L".bad";
+            std::error_code error;
+            std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing, error);
+            REX::WARN("FusionTools user state is unreadable or not a JSON object; starting empty, the file is kept as {}", PathText(kept));
         }
         if (!loaded.contains("bookmarks") || !loaded["bookmarks"].is_array()) {
             loaded["bookmarks"] = nlohmann::json::array();
@@ -350,11 +417,19 @@ namespace fusiontools {
         if (!loaded.contains("favoriteCommands") || !loaded["favoriteCommands"].is_array()) {
             loaded["favoriteCommands"] = nlohmann::json::array();
         }
+        for (auto& bookmark : loaded["bookmarks"]) {
+            Relocate(bookmark, "formID", "target");
+            Relocate(bookmark, "cellFormID", "cell");
+            Relocate(bookmark, "worldspaceFormID", "worldspace");
+        }
+        for (auto& favorite : loaded["favorites"]) {
+            Relocate(favorite, "formID", favorite);
+        }
         std::scoped_lock lock(userStateMutex_);
         userState_ = std::move(loaded);
     }
 
-    void DevToolsService::SaveUserState() const
+    bool DevToolsService::SaveUserState() const
     {
         nlohmann::json snapshot;
         {
@@ -364,21 +439,29 @@ namespace fusiontools {
         try {
             const auto path = StatePath();
             std::filesystem::create_directories(path.parent_path());
-            const auto temporary = path.string() + ".tmp";
-            {
-                std::ofstream output(temporary, std::ios::trunc);
-                output << snapshot.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+            auto temporary = path;
+            temporary += L".tmp";
+            std::ofstream output(temporary, std::ios::trunc);
+            output << snapshot.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+            output.close();
+            if (!output || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                DeleteFileW(temporary.c_str());
+                REX::WARN("FusionTools could not save user state; previous file retained");
+                return false;
             }
-            std::error_code error;
-            std::filesystem::remove(path, error);
-            error.clear();
-            std::filesystem::rename(temporary, path, error);
-            if (error) {
-                REX::WARN("FusionTools could not finalize user state: {}", error.message());
-            }
+            return true;
         } catch (const std::exception& error) {
             REX::WARN("FusionTools could not save user state: {}", error.what());
+            return false;
         }
+    }
+
+    nlohmann::json DevToolsService::Saved(std::string a_action, std::string a_message) const
+    {
+        if (SaveUserState()) {
+            return Success(std::move(a_action), std::move(a_message));
+        }
+        return Failure(std::move(a_action), i18n::Text("Changed for this session only: FusionTools.user.json could not be written"));
     }
 
     void DevToolsService::RecordAction(const nlohmann::json& a_result) const
@@ -402,7 +485,7 @@ namespace fusiontools {
             { "favorites", userState_.value("favorites", nlohmann::json::array()) },
             { "favoriteCommands", userState_.value("favoriteCommands", nlohmann::json::array()) },
             { "history", actionHistory_ },
-            { "statePath", StatePath().string() },
+            { "statePath", PathText(StatePath()) },
         };
     }
 
@@ -762,6 +845,9 @@ namespace fusiontools {
             a_command.find_first_of("\r\n;") != std::string::npos) {
             return Failure("executeCommand", i18n::Text("Command must be 1-512 characters on one line"));
         }
+        if (HasFormatCode(a_command)) {
+            return Failure("executeCommand", i18n::Text("Commands cannot contain %, which the game console reads as a format code"));
+        }
         RE::Console::ExecuteCommand(a_command.c_str());
         return Success("executeCommand", i18n::Format("Executed {}", a_command));
     }
@@ -841,8 +927,7 @@ namespace fusiontools {
             std::scoped_lock lock(userStateMutex_);
             userState_["bookmarks"].push_back(bookmark);
         }
-        SaveUserState();
-        auto result = Success("addBookmark", i18n::Text("Bookmark saved"));
+        auto result = Saved("addBookmark", i18n::Text("Bookmark saved"));
         result["bookmark"] = std::move(bookmark);
         return result;
     }
@@ -864,8 +949,7 @@ namespace fusiontools {
         if (!removed) {
             return Failure("removeBookmark", i18n::Text("Bookmark was not found"));
         }
-        SaveUserState();
-        return Success("removeBookmark", i18n::Text("Bookmark removed"));
+        return Saved("removeBookmark", i18n::Text("Bookmark removed"));
     }
 
     nlohmann::json DevToolsService::TeleportBookmark(std::string_view a_id) const
@@ -942,24 +1026,34 @@ namespace fusiontools {
         }
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* cell = player ? player->GetParentCell() : nullptr;
-        if (!player || !cell ||
-            FormIDString(cell->GetFormID()) != pending->value("cellFormID", "")) {
+        if (!player || !cell) {
             return;
         }
-        const auto& position = pending->at("position");
-        const RE::NiPoint3 point{
-            position.value("x", 0.0F),
-            position.value("y", 0.0F),
-            position.value("z", 0.0F),
-        };
-        player->SetPosition(point, true);
-        if (pending->contains("angle")) {
-            const auto& angle = pending->at("angle");
-            player->SetAngleOnReference({
-                angle.value("x", 0.0F),
-                angle.value("y", 0.0F),
-                angle.value("z", 0.0F),
-            });
+        if (FormIDString(cell->GetFormID()) != pending->value("cellFormID", "")) {
+            // The travel landed elsewhere: left armed, it would fire on a later visit to that cell.
+            std::scoped_lock lock(userStateMutex_);
+            pendingBookmarkTeleport_.reset();
+            return;
+        }
+        // Runs in the PositionPlayerEvent sink; a hand-edited bookmark must not throw there on every load.
+        try {
+            const auto& position = pending->at("position");
+            const RE::NiPoint3 point{
+                position.value("x", 0.0F),
+                position.value("y", 0.0F),
+                position.value("z", 0.0F),
+            };
+            player->SetPosition(point, true);
+            if (pending->contains("angle")) {
+                const auto& angle = pending->at("angle");
+                player->SetAngleOnReference({
+                    angle.value("x", 0.0F),
+                    angle.value("y", 0.0F),
+                    angle.value("z", 0.0F),
+                });
+            }
+        } catch (const std::exception& error) {
+            REX::WARN("FusionTools skipped a malformed bookmark: {}", error.what());
         }
         std::scoped_lock lock(userStateMutex_);
         pendingBookmarkTeleport_.reset();
@@ -991,8 +1085,7 @@ namespace fusiontools {
                 favorites.push_back(std::move(entry));
             }
         }
-        SaveUserState();
-        auto result = Success("toggleFavorite", favorite ? i18n::Text("Favorite saved") : i18n::Text("Favorite removed"));
+        auto result = Saved("toggleFavorite", favorite ? i18n::Text("Favorite saved") : i18n::Text("Favorite removed"));
         result["favorite"] = favorite;
         result["formID"] = FormIDString(a_formID);
         return result;
@@ -1015,8 +1108,7 @@ namespace fusiontools {
                 favorites.push_back(a_preset);
             }
         }
-        SaveUserState();
-        auto result = Success(
+        auto result = Saved(
             "toggleCommandFavorite",
             favorite ? i18n::Text("Command favorite saved") : i18n::Text("Command favorite removed"));
         result["favorite"] = favorite;
@@ -1049,7 +1141,7 @@ namespace fusiontools {
             std::ofstream output(path, std::ios::trunc);
             output << report.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
             auto result = Success("exportDiagnostics", i18n::Text("Diagnostics exported"));
-            result["path"] = path.string();
+            result["path"] = PathText(path);
             return result;
         } catch (const std::exception& error) {
             return Failure("exportDiagnostics", error.what());
@@ -1173,13 +1265,13 @@ namespace fusiontools {
 
             REX::INFO("Quest SQV capture completed: {} ({}) bytes={} deferredOutput={} timedOut={} path={}",
                 completed->questArgument, FormIDString(completed->formID), consoleOutput.size(),
-                completed->deferredOutputObserved, timedOut, path.string());
+                completed->deferredOutputObserved, timedOut, PathText(path));
             auto result = timedOut && !completed->deferredOutputObserved ?
-                              Failure("dumpQuestVariables", i18n::Format("SQV output timed out; partial capture saved to {}", path.string())) :
-                              Success("dumpQuestVariables", i18n::Format("SQV dumped to {}", path.string()));
+                              Failure("dumpQuestVariables", i18n::Format("SQV output timed out; partial capture saved to {}", PathText(path))) :
+                              Success("dumpQuestVariables", i18n::Format("SQV dumped to {}", PathText(path)));
             result["formID"] = FormIDString(completed->formID);
             result["command"] = completed->command;
-            result["path"] = path.string();
+            result["path"] = PathText(path);
             result["outputBytes"] = consoleOutput.size();
             result["timedOut"] = timedOut;
             return result;

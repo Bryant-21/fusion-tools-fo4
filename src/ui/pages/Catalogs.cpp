@@ -177,7 +177,7 @@ namespace fusiontools::ui::pages {
                 if (haveDetails) {
                     const auto& event = w::Obj(storyManager, "event");
                     if (w::BeginProperties("##sm")) {
-                        w::Property(i18n::Text("Scope"), eventScoped ? i18n::Text("Event-scoped") : i18n::Text("Direct-start"));
+                        w::Property(i18n::Text("Quest scope"), eventScoped ? i18n::Text("Event-scoped") : i18n::Text("Direct-start"));
                         w::Property(i18n::Text("Event"), event.empty() ? i18n::Text("None found") : w::Str(event, "name", i18n::Text("Unnamed event")));
                         w::Property(i18n::Text("Payload"), w::Bool(storyManager, "eventPayloadAttached") ? i18n::Text("Attached") : i18n::Text("Not attached"));
                         w::EndProperties();
@@ -309,7 +309,8 @@ namespace fusiontools::ui::pages {
             for (const auto& [label, key, filter] : std::initializer_list<std::tuple<const char*, const char*, const char*>>{
                      {"Hide test / deleted", "hideTestEquipmentRecords", "test-records"},
                      {"Hide creature gear", "hideCreatureEquipmentRecords", "creature-records"},
-                     {"Hide unplayable", "hideUnplayableEquipmentRecords", "unplayable-records"}}) {
+                     {"Hide unplayable", "hideUnplayableEquipmentRecords", "unplayable-records"},
+                     {"Hide CUT", "hideCutEquipmentRecords", "cut-records"}}) {
                 const bool on = w::Bool(settings, key);
                 if (w::Switch(i18n::Text(label).c_str(), on)) {
                     Post("setEquipmentFilter", {{"filter", filter}, {"enabled", !on}});
@@ -407,9 +408,17 @@ namespace fusiontools::ui::pages {
                     const int ammoCount = hasAmmo && s.includeWeaponAmmo ? s.weaponAmmoCount : 0;
                     w::Heading(i18n::Text("Player"));
                     if (w::Primary(i18n::Text("Add to player inventory").c_str(), true, fullWidth)) Post("addItem", {{"formID", formID}, {"count", s.itemCount}, {"ammoCount", ammoCount}});
+                    if (w::Button(i18n::Text("Equip on player").c_str(), true, fullWidth)) Post("equipItem", {{"formID", formID}, {"ammoCount", ammoCount}});
                     if (w::Button(i18n::Text("Spawn at player").c_str(), true, fullWidth)) Post("spawnForm", {{"formID", formID}, {"count", s.itemCount}});
                     w::Heading(i18n::Text("Console selection"));
-                    AddToSelectedActor(formID, s.itemCount, true, fullWidth, ammoCount);
+                    AddToSelectedActor(formID, s.itemCount, true, fullWidth, ammoCount, false, true);
+                    if (const auto& slots = w::Arr(*item, "slots"); !slots.empty()) {
+                        w::Heading(i18n::Text("Biped slots"));
+                        if (w::BeginProperties("##slots")) {
+                            for (const auto& slot : slots) w::Property(w::Str(slot, "slot"), w::Str(slot, "name"));
+                            w::EndProperties();
+                        }
+                    }
                     ItemFlags(*item);
                 }
             }

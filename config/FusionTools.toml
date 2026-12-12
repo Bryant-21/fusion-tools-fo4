@@ -5,6 +5,9 @@ CopyFormIDOnSpawn = true
 ConsoleCopyFields = 0
 # Enable god mode once after each successful save load. Off by default.
 AutoGodMode = false
+# Show your character beside the Weapons, Armor and Clothing pages of the workbench (F10).
+# The game keeps running while it shows. Off by default.
+CharacterPreview = false
 # Enhanced console replaces the vanilla console UI. On by default.
 EnhancedConsole = true
 # Tint and outline the console's selected reference in the HUD color. On by default.
@@ -44,6 +47,8 @@ KeepSearchText = false
 HideTestEquipmentRecords = true
 HideCreatureEquipmentRecords = true
 HideUnplayableEquipmentRecords = true
+# Hide records whose EditorID contains CUT in capitals: Fallout 76 names its cut content CUT_.
+HideCutEquipmentRecords = true
 SpawnQuantity = 1
 # Weapon catalog: add the weapon's ammunition along with it.
 IncludeWeaponAmmo = true
@@ -53,9 +58,9 @@ IncludeWeaponAmmo = true
 [Hotkeys]
 EngineLab = 36
 Workbench = 121
-FliesToggle = 117
-FliesReport = 118
-FliesActorSwap = 119
+FliesToggle = 0
+FliesReport = 0
+FliesActorSwap = 0
 
 # Per-context field of view, driven by the Camera / FOV sliders in the Commands tab.
 # 0 means "leave at the value the game booted with"; the controller captures that

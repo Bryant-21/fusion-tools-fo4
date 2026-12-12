@@ -40,7 +40,8 @@ namespace fusiontools::ui::pages {
     std::string Thousands(double value);
     bool IsFavorite(std::string_view formID, std::string_view kind);
     void CopyFormID(std::string_view formID);
-    void AddToSelectedActor(std::string_view formID, int count, bool inventoryItem = true, ImVec2 size = {}, int ammoCount = 0, bool spell = false);
+    void AddToSelectedActor(std::string_view formID, int count, bool inventoryItem = true, ImVec2 size = {}, int ammoCount = 0, bool spell = false,
+                            bool equippable = false);
     void ItemFlags(const nlohmann::json& item);
     std::vector<w::Column> WithPluginColumn(const UiState& s, std::span<const w::Column> columns);
 

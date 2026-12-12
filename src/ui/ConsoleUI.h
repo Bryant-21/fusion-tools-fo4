@@ -63,7 +63,9 @@ namespace fusiontools::ui {
         fusionui::modern::w::QuickSettingsState quickSettings_;
         std::atomic_uint64_t generation_{0};
         std::uint64_t requestID_{0}, outputSerial_{0};
-        bool closeArmed_{false}, focusInput_{true}, closeRequested_{false}, restoreCaret_{false};
+        // OnFocusChanged writes these from the thread that opens or closes the client, not Draw's render thread.
+        std::atomic_bool closeArmed_{false}, focusInput_{true}, closeRequested_{false};
+        bool restoreCaret_{false};
         JsonPtr seen_, commandsSeen_;
     };
 

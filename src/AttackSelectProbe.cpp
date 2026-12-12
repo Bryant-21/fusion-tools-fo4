@@ -12,26 +12,27 @@ namespace fusiontools {
         // Combat picks a melee attack in CombatBehaviorContextMelee: GatherAttackData filters the BGSAttackDataMap into
         // candidates, then StartAttack weights them, picks one, revalidates it and builds the CombatAnimation.
         // This CommonLib fork has no prologue-relocating write_branch, so these hook call sites and leave every target
-        // vanilla. Pairs are { OG 1.10.163, AE 1.11.221 }; each E8 site and its target were checked in both binaries.
-        constexpr ids::RuntimeRva kCallGetAttackDataMap{ 0x11664A1, 0xF7CC97 };  // inside GatherAttackData
-        constexpr ids::RuntimeRva kCallCalculateAnimData{ 0x11665B1, 0xF7CDC0 };  // tail of GatherAttackData
-        constexpr ids::RuntimeRva kCallStartAttack{ 0x1166EF9, 0xF7D89D };  // inside CombatBehaviorAttack::Enter
+        // vanilla. Each site is its function's { OG, AE } ids plus the offset into it; every E8 site and its target were
+        // checked on 1.10.163, 1.11.221 and 1.11.240.
+        constexpr ids::RuntimeRva kCallGetAttackDataMap{ REL::ID({ 386378, 2243571 }), 0x91, 0x117 };  // inside GatherAttackData
+        constexpr ids::RuntimeRva kCallCalculateAnimData{ REL::ID({ 386378, 2243571 }), 0x1A1, 0x240 };  // tail of GatherAttackData
+        constexpr ids::RuntimeRva kCallStartAttack{ REL::ID({ 1060595, 2243574 }), 0x159, 0x1DD };  // inside CombatBehaviorAttack::Enter
 
         // StartAttack's gates run in order: CheckLimbCrippled (0xF7B6DB), IsTargetWithinStrikeAngle (0xF7B714), CheckAttack
         // (0xF7B7BC), then the CombatAnimation ctor (0xF7B7D7). Only CheckAttack's signature is measured (four
         // pointer/integer args, nothing in xmm); a call-site hook that mis-declares a float argument silently drops it.
-        constexpr ids::RuntimeRva kCallCheckAttack{ 0x116531C, 0xF7B7BC };
+        constexpr ids::RuntimeRva kCallCheckAttack{ REL::ID({ 1179803, 2243562 }), 0x4CC, 0x58C };
 
         // CalculateAnimationData writes attackTime from AnimTextData, not the .hkx: (eventTime - cropStart) / speed for one
         // interned event name. It stays 0.0 when GetAttackArray fails, returns an empty array, or no entry's name matches
         // BGSAttackData::event. Both hooks take only integer/pointer args.
-        constexpr ids::RuntimeRva kCallGetAttackArray{ 0x11666E2, 0xF7CF6D };
-        constexpr ids::RuntimeRva kFuncGetAttackArray{ 0xE00340, 0xCD1440 };
-        constexpr ids::RuntimeRva kCallCollectCombatData{ 0xE0039B, 0xCD149B };
-        constexpr ids::RuntimeRva kFuncCollectCombatData{ 0x199FD0, 0x341410 };
+        constexpr ids::RuntimeRva kCallGetAttackArray{ REL::ID({ 891003, 2243572 }), 0xF2, 0x14D };
+        constexpr ids::RuntimeRva kFuncGetAttackArray{ REL::ID({ 849116, 2231105 }) };
+        constexpr ids::RuntimeRva kCallCollectCombatData{ REL::ID({ 849116, 2231105 }), 0x5B, 0x5B };
+        constexpr ids::RuntimeRva kFuncCollectCombatData{ REL::ID({ 52100, 2193925 }) };
 
         // The interned BSFixedString naming the event whose time becomes attackTime.
-        constexpr ids::RuntimeRva kAttackClipEventNameGlobal{ 0x58D50A8, 0x30E1A40 };
+        constexpr ids::RuntimeRva kAttackClipEventNameGlobal{ REL::ID({ 106855, 4796703 }) };
 
         // A BSScrapArray, not a heap BSTArray: the base order differs, so a BSTArray read takes the allocator for the data
         // pointer and the capacity for the count.
@@ -69,15 +70,14 @@ namespace fusiontools {
         // In the loop at 0x341547-0x34157B, rcx is the root's remapped name (roots._data + idx*0x20 + 8), the key the
         // AnimEventInfo map is probed with; rdx is a stack functor holding the root's SubgraphIdentifier at +0x08.
         // Both call sites need the hook: the functor's filters are shared, and an unhooked 0x341356 logs entries with no root.
-        constexpr ids::RuntimeRva kCallForEachEventData{ 0x19A146, 0x341576 };  // inside CollectCombatData
-        constexpr ids::RuntimeRva kCallForEachEventData2{ 0x199F16, 0x341356 };
-        constexpr ids::RuntimeRva kFuncForEachEventData{ 0x2AEE0, 0x231D30 };
+        constexpr ids::RuntimeRva kCallForEachEventData{ REL::ID({ 52100, 2193925 }), 0x176, 0x166 };  // inside CollectCombatData
+        constexpr ids::RuntimeRva kCallForEachEventData2{ REL::ID({ 1395779, 2193924 }), 0x156, 0x156 };
+        constexpr ids::RuntimeRva kFuncForEachEventData{ REL::ID({ 744630, 2188799 }) };
         constexpr std::ptrdiff_t kFunctorSubgraphID = 0x08;
         constexpr std::uint32_t kMaxRootLines = 400;
 
         // Only these races enable per-entry logging: vanilla roots enumerate in bulk at startup and would spend the whole
-        // line budget. Matched on the low 24 bits so a load-order change cannot disarm them. Ids from
-        // `modkit esp list-records SeventySix.esm --type RACE --match <name> --substring`.
+        // line budget. SeventySix.esm ids, matched on the low 24 bits so a load-order change cannot disarm them.
         constexpr std::uint32_t kWatchedRaceObjectIds[] = {
             0x019D95, // ScorchBeastRace
             0x10CA5F, // ScorchedRace
@@ -212,10 +212,10 @@ namespace fusiontools {
         // 0x1313B20 keys on (SubgraphIdentifier, clip-generator name). Record layout: +0x00 clip data, +0x08 bound
         // animation data, +0x10 SubgraphIdentifier, +0x18 event name, +0x20 bool, stride 0x28. Both filters are float-free.
         // The AnimEventInfo file is ASCII-sorted and every entry reaches the first filter, so the Nth call is the Nth line.
-        constexpr ids::RuntimeRva kCallEventPredicate{ 0x1A17EC, 0x3458BE };
-        constexpr ids::RuntimeRva kFuncEventPredicate{ 0x6A4C60, 0x6FFFA0 };
-        constexpr ids::RuntimeRva kCallClipLookup{ 0x1A181B, 0x3458ED };
-        constexpr ids::RuntimeRva kFuncClipLookup{ 0x160E970, 0x1313B20 };
+        constexpr ids::RuntimeRva kCallEventPredicate{ REL::ID({ 255998, 2193986 }), 0x2C, 0x2E };
+        constexpr ids::RuntimeRva kFuncEventPredicate{ REL::ID({ 980685, 2209779 }) };
+        constexpr ids::RuntimeRva kCallClipLookup{ REL::ID({ 255998, 2193986 }), 0x5B, 0x5D };
+        constexpr ids::RuntimeRva kFuncClipLookup{ REL::ID({ 254964, 2256734 }) };
         constexpr std::uint32_t kMaxFilterLines = 600;
 
         // 0x1313B20 is a profiler shim for 0x1313BE0, which resolves in three stages:
@@ -223,11 +223,11 @@ namespace fusiontools {
         //   2. [container+0x00] -> a second container (buckets @store+0x40, count @store+0x24)
         //   3. 0x13176E0(container, clipGenName, &out), the name lookup at 0x1313E5B; its test al,al / je fails the call
         // Stage 3 has one call site, so a miss that never reaches it failed at stage 1 or 2.
-        constexpr std::uintptr_t kCallClipNameLookup = 0x1313E5B;
-        constexpr std::uintptr_t kFuncClipNameLookup = 0x13176E0;
+        constexpr ids::RuntimeRva kCallClipNameLookup{ REL::ID({ 0, 2256735 }), 0, 0x27B };
+        constexpr ids::RuntimeRva kFuncClipNameLookup{ REL::ID({ 0, 2256794 }) };
         // OG inlines stage 3 into GetClipInformation; its BSCRC32 hash of the clip name is the
         // nearest call, so OG reports that the lookup was reached, not its result.
-        constexpr std::uintptr_t kOgCallClipNameHash = 0x160EB8F;
+        constexpr ids::RuntimeRva kOgCallClipNameHash{ REL::ID({ 1039027, 0 }), 0x18F };
 
         // Even after stage 3 succeeds, 0x1313BE0 still has to resolve the clip's bound animation:
         //   0x1313E68  rdi = clip record        (null -> fail)
@@ -236,18 +236,18 @@ namespace fusiontools {
         //   0x1313F0C  hash it, then probe a store-wide table (buckets @store+0x70, count @store+0x54, chain @store+0x60)
         //   0x1313F6C  only here: r13b=1, out[0]=clip record, out[8]=bound animation data
         // The hash's arg2 is a raw char*, not an interned BSFixedString. No line means the entry failed before this lookup.
-        constexpr ids::RuntimeRva kCallAnimKeyHash{ 0x160EC8E, 0x1313F0C };
-        constexpr ids::RuntimeRva kFuncAnimKeyHash{ 0x1B10830, 0x1658FE0 };
+        constexpr ids::RuntimeRva kCallAnimKeyHash{ REL::ID({ 1039027, 2256735 }), 0x28E, 0x32C };
+        constexpr ids::RuntimeRva kFuncAnimKeyHash{ REL::ID({ 881859, 2267895 }) };
 
         // Every failure path in that block jumps to 0x1313EF1, past the append at 0x1313EEC, so an empty buffer means the
         // per-container probe at r14+0x30 missed. 0x1313E91 hashes that probe's key (same 0x1658FE0 target); its arg2 is an
         // interned pointer, so match it by identity rather than print it.
-        constexpr ids::RuntimeRva kCallRecordKeyHash{ 0x160EC11, 0x1313E91 };
+        constexpr ids::RuntimeRva kCallRecordKeyHash{ REL::ID({ 1039027, 2256735 }), 0x211, 0x2B1 };
 
-        constexpr ids::RuntimeRva kFuncGetAttackDataMap{ 0xDFF920, 0xCD0570 };
-        constexpr ids::RuntimeRva kFuncCalculateAnimData{ 0x11665F0, 0xF7CE20 };
-        constexpr ids::RuntimeRva kFuncStartAttack{ 0x1164E50, 0xF7B230 };
-        constexpr ids::RuntimeRva kFuncCheckAttack{ 0x11656B0, 0xF7BAE0 };
+        constexpr ids::RuntimeRva kFuncGetAttackDataMap{ REL::ID({ 972778, 2231087 }) };
+        constexpr ids::RuntimeRva kFuncCalculateAnimData{ REL::ID({ 891003, 2243572 }) };
+        constexpr ids::RuntimeRva kFuncStartAttack{ REL::ID({ 1179803, 2243562 }) };
+        constexpr ids::RuntimeRva kFuncCheckAttack{ REL::ID({ 1428838, 2243564 }) };
 
         // CombatBehaviorContextMelee: +0x00 candidate BSTArray, +0x18 charge BSTArray,
         // +0x30 ATTACK_TYPE, +0x60 BGSEquipIndex. A BSTArray's size sits 0x10 past its head.
@@ -736,18 +736,11 @@ namespace fusiontools {
 
             if (g_raceOfInterest.load(std::memory_order_relaxed) &&
                 g_filterLines.fetch_add(1, std::memory_order_relaxed) < kMaxFilterLines) {
-                // Raw char* built by the engine one instruction earlier; bounded so a bad read
-                // cannot walk off a page.
-                char text[128] = {};
-                if (reinterpret_cast<std::uintptr_t>(a_key) > 0x10000) {
-                    std::size_t n = 0;
-                    while (n < sizeof(text) - 1 && a_key[n] != '\0') {
-                        text[n] = a_key[n];
-                        ++n;
-                    }
-                }
-                REX::INFO("AttackSelect       animKey entry[{}] key='{}'",
-                    g_entryIndex.load(std::memory_order_relaxed) - 1, text);
+                // BSCRC32::GenerateCRC hashes the 8-byte key itself: an interned string-pool entry, never text to read.
+                const char* anim = MatchInterned(a_key, AnimNames());
+                REX::INFO("AttackSelect       animKey entry[{}] anim={} ptr={:#018x}",
+                    g_entryIndex.load(std::memory_order_relaxed) - 1, anim ? anim : "<unmatched>",
+                    reinterpret_cast<std::uintptr_t>(a_key));
             }
             return result;
         }
@@ -802,10 +795,9 @@ namespace fusiontools {
                 return false;
             }
 
-            auto& trampoline = REL::GetTrampoline();
-            a_original.store(
-                trampoline.write_call<5>(site, reinterpret_cast<std::uintptr_t>(a_hook)),
-                std::memory_order_relaxed);
+            // Stored before the call is patched: the probe can be installed mid-game, and the hook skips a null original.
+            a_original.store(base + targetRVA, std::memory_order_relaxed);
+            REL::GetTrampoline().write_call<5>(site, reinterpret_cast<std::uintptr_t>(a_hook));
             REX::INFO("AttackSelect hooked {} (call at RVA {:#x} -> {:#x})", a_label, a_callRVA, targetRVA);
             return true;
         }
@@ -822,11 +814,9 @@ namespace fusiontools {
             return;
         }
 
-        const auto runtime = REX::FModule::GetExecutingModule().GetFileVersion();
-        if (runtime != F4SE::RUNTIME_1_10_163 && runtime != F4SE::RUNTIME_1_11_221) {
-            REX::INFO(
-                "AttackSelect probe disabled on runtime {}; call-site hooks are verified only for 1.10.163 and 1.11.221",
-                runtime.string());
+        if (!ids::CallSitesMeasured()) {
+            REX::INFO("AttackSelect probe disabled on runtime {}; call-site hooks need OG 1.10.163 or AE 1.11.221+",
+                REX::FModule::GetExecutingModule().GetFileVersion().string());
             return;
         }
 

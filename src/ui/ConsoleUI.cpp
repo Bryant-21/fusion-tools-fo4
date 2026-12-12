@@ -81,7 +81,11 @@ namespace fusiontools::ui {
 #else
         // Provenance stays outside JSON so automated actions cannot opt into user history.
         fusionui::QueueGameTask([request = std::move(request)] {
-            Model::Get().AddResult(console::Backend::Get().HandleAction(request, true));
+            try {
+                Model::Get().AddResult(console::Backend::Get().HandleAction(request, true));
+            } catch (const std::exception& error) {
+                REX::WARN("FusionTools console submit failed: {}", error.what());
+            }
         });
 #endif
     }
@@ -230,8 +234,8 @@ namespace fusiontools::ui {
                 heightDragging_ = false;
                 Post("setConsoleHeightRatio", {{"ratio", heightRatio_}});
             }
-            const auto target = state.value("commandTarget", nlohmann::json::object());
-            const auto batch = state.value("batch", nlohmann::json::object());
+            const auto& target = w::Obj(state, "commandTarget");
+            const auto& batch = w::Obj(state, "batch");
             const bool batchRunning = batch.value("running", false);
             // A cancelled batch stays open for editing.
             if (batchWasRunning_ && !batchRunning && !batch.value("cancelled", false)) { batchMode_ = false; focusInput_ = true; }
@@ -241,7 +245,7 @@ namespace fusiontools::ui {
             ImGui::PopFont();
             ImGui::BeginChild("##consoleMain", {-rail, 0}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::PushFont(theme::CurrentFonts().body, theme::Px(theme::SmallSize));
-            const auto selection = state.value("selection", nlohmann::json::object());
+            const auto& selection = w::Obj(state, "selection");
             if (selection.value("valid", false) || selection.value("geometryHit", false)) {
                 if (w::Icon("copyObject", icon::Copy, i18n::Text("Copy these fields").c_str())) ImGui::SetClipboardText(SelectionHeaderText(selection).c_str());
 #ifdef FUSIONTOOLS_PREVIEW
@@ -299,7 +303,7 @@ namespace fusiontools::ui {
             DrawSelectionMenu(selection);
             if (batchRunning) {
                 ImGui::TextColored(theme::Vec(theme::Accent), "%s", i18n::Format("Batch {}/{}", batch.value("submitted", std::size_t{0}),
-                    batch.value("entries", nlohmann::json::array()).size()).c_str());
+                    w::Arr(batch, "entries").size()).c_str());
                 ImGui::SameLine();
             }
             ImGui::NewLine();
@@ -316,9 +320,11 @@ namespace fusiontools::ui {
                 const auto needle = console::Fold(filter_.data());
                 for (const auto& line : output) {
                     const auto kind = line.value("kind", "output");
-                    const auto result = line.value("result", std::vector<std::string>{});
+                    const auto& result = w::Arr(line, "result");
+                    // Publish writes every result as a string.
+                    const auto text = [](const nlohmann::json& r) -> const std::string& { return r.get_ref<const std::string&>(); };
                     if (!needle.empty() && !console::Fold(line.value("text", "")).contains(needle) &&
-                        std::ranges::none_of(result, [&](const std::string& r) { return console::Fold(r).contains(needle); })) continue;
+                        std::ranges::none_of(result, [&](const nlohmann::json& r) { return console::Fold(text(r)).contains(needle); })) continue;
                     const auto resultColor = theme::Vec(line.value("error", false) ? theme::Error : theme::Text);
                     const auto lineSerial = line.value("serial", std::uint64_t{0});
                     ImGui::BeginGroup();
@@ -329,7 +335,7 @@ namespace fusiontools::ui {
                         if (i == 0) { ImGui::SameLine(0, 0); ImGui::TextDisabled(" -> "); ImGui::SameLine(0, 0); }
                         else ImGui::Indent(theme::Px(24));
                         ImGui::PushStyleColor(ImGuiCol_Text, resultColor);
-                        ImGui::TextUnformatted(result[i].c_str());
+                        ImGui::TextUnformatted(text(result[i]).c_str());
                         ImGui::PopStyleColor();
                         if (i != 0) ImGui::Unindent(theme::Px(24));
                     }
@@ -338,9 +344,9 @@ namespace fusiontools::ui {
                         ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), {ImGui::GetWindowPos().x + ImGui::GetWindowWidth(),
                             ImGui::GetItemRectMax().y}, (theme::Accent & 0x00FFFFFF) | 0x1E000000);
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                            std::string text = line.value("text", "");
-                            for (std::size_t i = 0; i < result.size(); ++i) text += (i == 0 ? " -> " : "\n    ") + result[i];
-                            ImGui::SetClipboardText(text.c_str());
+                            std::string copy = line.value("text", "");
+                            for (std::size_t i = 0; i < result.size(); ++i) copy += (i == 0 ? " -> " : "\n    ") + text(result[i]);
+                            ImGui::SetClipboardText(copy.c_str());
                             copiedLine_ = lineSerial; focusInput_ = true;
                         }
                         ImGui::SetTooltip("%s", (copiedLine_ == lineSerial ? i18n::Text("Copied") : i18n::Text("Click to copy this line")).c_str());
@@ -422,7 +428,8 @@ namespace fusiontools::ui {
                         std::snprintf(batchInput_.data(), batchInput_.size(), "%s", text);
                         Send("consoleBatchDraft", {{"text", batchInput_.data()}});
                     }
-                    else Model::Get().AddResult({{"action", "consoleBatch"}, {"success", false}, {"message", i18n::Text("Paste exceeds the 128 KiB batch limit")}});
+                    else Model::Get().AddResult({{"action", "consoleBatch"}, {"success", false}, {"message", text || nativeInput_.clipboardTooLong ?
+                        i18n::Text("Paste exceeds the 128 KiB batch limit") : i18n::Text("The clipboard holds no text that can be pasted")}});
                 }
 #ifdef FUSIONTOOLS_PREVIEW
                 recordControl("paste");
@@ -704,19 +711,19 @@ namespace fusiontools::ui {
             }
             return rect;
         };
-        const auto boxes = snapshot->value("boxes", nlohmann::json::array());
+        const auto& boxes = w::Arr(*snapshot, "boxes");
         const bool consoleOpen = snapshot->value("consoleOpen", false);
         std::vector<std::optional<ImRect>> rects;
         std::size_t hovered = boxes.size();
         for (const auto& box : boxes) {
-            rects.push_back(drawBox(box.value("corners", nlohmann::json::array()), box.value("color", 0xFFFFFFFFu), 1.0F));
+            rects.push_back(drawBox(w::Arr(box, "corners"), box.value("color", 0xFFFFFFFFu), 1.0F));
             const auto& rect = rects.back();
             if (consoleOpen && rect && rect->Contains(ImGui::GetMousePos()) &&
                     (hovered == boxes.size() || rect->GetArea() < rects[hovered]->GetArea())) hovered = rects.size() - 1;
         }
         for (std::size_t index = 0; index < boxes.size(); ++index) {
             const auto& box = boxes[index];
-            const auto corners = box.value("corners", nlohmann::json::array());
+            const auto& corners = w::Arr(box, "corners");
             const ImU32 color = box.value("color", 0xFFFFFFFFu);
             const auto label = box.value("label", "");
             if (label.empty() || !project || corners.size() != 24 || (consoleOpen ? index != hovered : !box.value("near", false))) continue;
@@ -732,7 +739,7 @@ namespace fusiontools::ui {
             }
         }
         if (!snapshot->value("enabled", false)) return;
-        const auto selection = snapshot->value("selection", nlohmann::json::object());
+        const auto& selection = w::Obj(*snapshot, "selection");
         if (!selection.value("valid", false) && !selection.value("geometryHit", false)) return;
         if (selection.contains("box")) drawBox(selection["box"], fusionui::common::HudColor(), 2.0F);
     }

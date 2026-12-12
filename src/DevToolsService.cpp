@@ -1,5 +1,6 @@
 #include "DevToolsService.h"
 
+#include "fusionframework/Paths.h"
 #include "AnimEventProbe.h"
 
 #include "DevToolsSettings.h"
@@ -280,14 +281,14 @@ namespace fusiontools {
             }
 
             source.filename = a_file->GetFilename();
-            const auto root = std::filesystem::path(
-                REX::FModule::GetExecutingModule().GetFileName()).parent_path();
+            const auto root = fusionframework::paths::GameRoot();
             const std::filesystem::path configuredPath{ a_file->path };
             if (!configuredPath.empty()) {
                 const auto candidate = configuredPath.is_absolute() ?
                                            configuredPath / source.filename :
                                            root / configuredPath / source.filename;
-                if (std::filesystem::exists(candidate)) {
+                std::error_code error;
+                if (std::filesystem::exists(candidate, error)) {
                     source.path = candidate;
                 }
             }
@@ -511,6 +512,19 @@ namespace fusiontools {
         {
             return a_armor->HasKeywordID(kApparelTypeClothing) || a_armor->HasKeywordID(kVendorItemClothing) ||
                    a_armor->armorData.rating == 0;
+        }
+
+        // Slot names come from the armor's own race (HumanRace for player apparel), as the CK shows them.
+        nlohmann::json ArmorSlots(const RE::TESObjectARMO* a_armor)
+        {
+            const auto* player = RE::PlayerCharacter::GetSingleton();
+            const auto* race = a_armor->formRace ? a_armor->formRace : player ? player->race : nullptr;
+            auto slots = nlohmann::json::array();
+            const auto mask = a_armor->bipedModelData.bipedObjectSlots;
+            for (unsigned bit = 0; bit < 32; ++bit)
+                if (mask & (1u << bit))
+                    slots.push_back({{"slot", 30 + bit}, {"name", race ? SafeText(race->bipedObjectNames[bit].c_str()) : std::string{}}});
+            return slots;
         }
 
         const RE::TESLeveledList* LeveledListOf(const RE::TESForm* a_form)
@@ -1534,6 +1548,37 @@ namespace fusiontools {
             };
         }
 
+        // Equips the first stack, adding one (with its ammunition) only when the actor has none.
+        nlohmann::json EquipBaseItem(RE::Actor* a_actor, RE::TESBoundObject* a_item, std::uint32_t a_ammoCount, const char* a_action)
+        {
+            if (!a_item || !(a_item->As<RE::TESObjectWEAP>() || a_item->As<RE::TESObjectARMO>()))
+                return ActionFailure(a_action, i18n::Text("Only weapons, armor and clothing can be equipped here"));
+            if (!a_actor->inventoryList) return ActionFailure(a_action, i18n::Text("Detailed inventory actions are unavailable for this actor/runtime"));
+            const auto firstStack = [&]() -> std::optional<RE::BSTSmartPointer<RE::TBO_InstanceData>> {
+                RE::BSAutoReadLock lock(a_actor->inventoryList->rwLock);
+                for (auto& entry : a_actor->inventoryList->data)
+                    if (entry.object == a_item && entry.stackData && entry.stackData->GetCount())
+                        return RE::BSTSmartPointer<RE::TBO_InstanceData>(entry.GetInstanceData(0));
+                return std::nullopt;
+            };
+            auto instance = firstStack();
+            const bool added = !instance;
+            // The read lock must be released before adding: inventory mutations take the write lock.
+            if (added) {
+                a_actor->AddObjectToContainer(a_item, {}, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
+                instance = firstStack();
+                if (!instance) return ActionFailure(a_action, i18n::Text("The item could not be added to the inventory"));
+            }
+            auto* manager = RE::ActorEquipManager::GetSingleton();
+            if (!manager || !manager->EquipObject(a_actor, RE::BGSObjectInstance(a_item, instance->get()), 0, 1, nullptr, false, true, false, true, false))
+                return ActionFailure(a_action, i18n::Text("The engine could not equip this item"));
+            nlohmann::json result{{"action", a_action}, {"success", true},
+                {"message", added ? i18n::Format("Added and equipped {} on {}", FormName(a_item), FormName(a_actor)) :
+                                    i18n::Format("Equipped {} on {}", FormName(a_item), FormName(a_actor))}};
+            if (added) AddWeaponAmmo(a_actor, a_item, a_ammoCount, result);
+            return result;
+        }
+
         nlohmann::json QuestState(RE::TESQuest* a_quest, std::string a_action, bool a_success, std::string a_message)
         {
             return {
@@ -1676,14 +1721,23 @@ namespace fusiontools {
         if (consoleMonitor_.joinable()) {
             return;
         }
+        // One poll in flight: during a long load the task queue does not drain, and the polls would pile up.
+        static std::atomic_bool queued{ false };
         consoleMonitor_ = std::jthread([](std::stop_token a_stop) {
             while (!a_stop.stop_requested()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 if (a_stop.stop_requested()) {
                     break;
                 }
-                if (auto* tasks = F4SE::GetTaskInterface()) {
-                    tasks->AddTask([] { DevToolsService::Get().PollConsoleSelection(); });
+                if (auto* tasks = F4SE::GetTaskInterface(); tasks && !queued.exchange(true)) {
+                    tasks->AddTask([] {
+                        queued.store(false);
+                        try {
+                            DevToolsService::Get().PollConsoleSelection();
+                        } catch (const std::exception& error) {
+                            REX::WARN("FusionTools console poll failed: {}", error.what());
+                        }
+                    });
                 }
             }
         });
@@ -1885,7 +1939,16 @@ namespace fusiontools {
                         FormIDString(worldspace->GetFormID()), file->GetFilename(), width, height);
                     return;
                 }
-                for (std::int64_t gridIndex = 0; gridIndex < entryCount; ++gridIndex) {
+                // The engine sizes the table from its OFST subrecord, not these bounds; a plugin edited without
+                // regenerating OFST holds fewer entries than the bounds cover.
+                const auto tableEntries = static_cast<std::int64_t>(
+                    ids::AllocatedSize(offsets->cellFileOffsets) / sizeof(std::uint32_t));
+                if (tableEntries < entryCount) {
+                    REX::WARN("Exterior grid larger than its offset table: world={} plugin={} bounds={} table={}",
+                        FormIDString(worldspace->GetFormID()), file->GetFilename(), entryCount, tableEntries);
+                }
+                const auto scanned = std::min(entryCount, tableEntries);
+                for (std::int64_t gridIndex = 0; gridIndex < scanned; ++gridIndex) {
                     if (offsets->cellFileOffsets[gridIndex] == 0) {
                         continue;
                     }
@@ -2116,6 +2179,8 @@ namespace fusiontools {
             equipmentCatalog && a_request.value("hideCreatureRecords", false);
         const auto hideUnplayableRecords =
             equipmentCatalog && a_request.value("hideUnplayableRecords", false);
+        const auto hideCutRecords =
+            equipmentCatalog && a_request.value("hideCutRecords", false);
         // WEAP and ARMO share the record header's Non-Playable bit, which keeps an item out of every inventory.
         constexpr std::uint32_t kNonPlayableFlag = 1u << 2;
         const auto includeEquipmentRecord = [&](const RE::TESForm* a_form, std::string_view a_editorID) {
@@ -2127,7 +2192,9 @@ namespace fusiontools {
                        (!editorID.starts_with("cr") && !editorID.contains("_cr"))) &&
                    (!hideUnplayableRecords ||
                        (!editorID.contains("unplayable") && !editorID.contains("nonplayable") &&
-                        (a_form->formFlags & kNonPlayableFlag) == 0));
+                        (a_form->formFlags & kNonPlayableFlag) == 0)) &&
+                   // Case-sensitive: converted cut content is prefixed CUT_, while "Cutter" or "Executioner" are real items.
+                   (!hideCutRecords || !a_editorID.contains("CUT"));
         };
         const auto gridX = a_request.contains("gridX") && a_request["gridX"].is_number_integer() ?
                                std::optional<std::int32_t>(a_request["gridX"].get<std::int32_t>()) :
@@ -2161,8 +2228,8 @@ namespace fusiontools {
         // Query, sort and page are applied to the prepared catalog; everything that decides which rows
         // exist is part of the cache key.
         const auto live = IsLiveCatalog(kind);
-        const auto cacheKey = std::format("{}|{}|{}{}{}{}|{}|{}|{}", kind, plugin, hideUnnamedCreatures, hideTestRecords,
-            hideCreatureRecords, hideUnplayableRecords, gridX ? std::to_string(*gridX) : "", gridY ? std::to_string(*gridY) : "", objectType);
+        const auto cacheKey = std::format("{}|{}|{}{}{}{}{}|{}|{}|{}", kind, plugin, hideUnnamedCreatures, hideTestRecords,
+            hideCreatureRecords, hideUnplayableRecords, hideCutRecords, gridX ? std::to_string(*gridX) : "", gridY ? std::to_string(*gridY) : "", objectType);
         const auto finish = [&](PreparedCatalog& a_catalog, bool a_cached) {
             SortCatalog(a_catalog, a_request.value("sortKey", "name"), a_request.value("ascending", true));
             auto result = CatalogPageFrom(a_catalog, a_request, kind, query);
@@ -2341,6 +2408,7 @@ namespace fusiontools {
                     { "rating", armor->armorData.rating },
                     { "weight", armor->armorData.weight },
                     { "value", armor->armorData.value },
+                    { "slots", ArmorSlots(armor) },
                     { "recordFlags", itemflags::Record(armor->GetFormFlags(), "ARMO") },
                 }, includeEquipmentRecord(armor, editorID));
             }
@@ -3153,12 +3221,7 @@ namespace fusiontools {
 
     bool DevToolsService::IsPlayerCollisionEnabled() const
     {
-        return playerCollisionEnabled_.load(std::memory_order_acquire);
-    }
-
-    void DevToolsService::ResetPlayerCollisionState()
-    {
-        playerCollisionEnabled_.store(true, std::memory_order_release);
+        return ids::CollisionEnabled();
     }
 
     nlohmann::json DevToolsService::SetGodMode(bool a_enabled) const
@@ -3206,6 +3269,8 @@ namespace fusiontools {
         autoGodModeLoad_.BeginLoad();
         // A previous save's verification must not block this save's enable request.
         pendingGodModeChange_.reset();
+        std::scoped_lock userLock(userStateMutex_);
+        pendingBookmarkTeleport_.reset();
     }
 
     void DevToolsService::FinishSaveLoad(bool a_success)
@@ -3370,7 +3435,7 @@ namespace fusiontools {
         if (!RE::PlayerCharacter::GetSingleton()) {
             return ActionFailure("setPlayerCollision", i18n::Text("Player is not available"));
         }
-        const auto before = playerCollisionEnabled_.load(std::memory_order_acquire);
+        const auto before = IsPlayerCollisionEnabled();
         if (before == a_enabled) {
             return {
                 { "action", "setPlayerCollision" },
@@ -3380,14 +3445,15 @@ namespace fusiontools {
             };
         }
 
-        RE::Console::ExecuteCommand("tcl");
-        playerCollisionEnabled_.store(a_enabled, std::memory_order_release);
-        REX::INFO("Player collision toggled: requested={} trackedBefore={}", a_enabled, before);
+        // Not `tcl`: the console queues it, and with a reference selected it toggles that reference instead.
+        ids::ToggleCollision();
+        const auto after = IsPlayerCollisionEnabled();
+        REX::INFO("Player collision toggled: requested={} before={} after={}", a_enabled, before, after);
         return {
             { "action", "setPlayerCollision" },
-            { "success", true },
-            { "message", a_enabled ? i18n::Text("Player collision enabled") : i18n::Text("Player collision disabled") },
-            { "enabled", a_enabled },
+            { "success", after == a_enabled },
+            { "message", after ? i18n::Text("Player collision enabled") : i18n::Text("Player collision disabled") },
+            { "enabled", after },
         };
     }
 
@@ -3490,22 +3556,7 @@ namespace fusiontools {
             return result;
         }
 
-        const auto command = std::format("startquest {:08X}", a_formID);
-        RE::Console::ExecuteCommand(command.c_str());
-        if (QuestIsRunning(quest)) {
-            auto result = QuestState(
-                quest,
-                "forceStartQuest",
-                true,
-                i18n::Text("Quest start confirmed by the runtime"));
-            result["queued"] = false;
-            result["confirmed"] = true;
-            result["method"] = "StartQuest console command";
-            REX::INFO("Quest Start confirmed immediately: {} ({}) stage={}",
-                EditorID(quest), FormIDString(a_formID), quest->currentStage);
-            return result;
-        }
-
+        // Only Quest.Start: `startquest` is queued by the console, so it never shows as running here and both would start it.
         auto* gameVM = RE::GameVM::GetSingleton();
         auto vm = gameVM ? gameVM->GetVM() : nullptr;
         if (!vm) {
@@ -3529,11 +3580,10 @@ namespace fusiontools {
             return ActionFailure("forceStartQuest", i18n::Text("Papyrus rejected the Quest.Start call"));
         }
 
-        auto result = QuestState(quest, "forceStartQuest", true,
-            i18n::Text("StartQuest did not report running immediately; Papyrus Quest.Start queued as fallback"));
+        auto result = QuestState(quest, "forceStartQuest", true, i18n::Text("Quest.Start queued; waiting for Papyrus"));
         result["queued"] = true;
         result["confirmed"] = false;
-        result["method"] = "Console then Papyrus fallback";
+        result["method"] = "Papyrus Quest.Start";
         return result;
     }
 
@@ -3782,8 +3832,9 @@ namespace fusiontools {
         }
         REX::INFO("Random encounters: {} quests with REScript", quests.size());
 
-        // Triggers are temporary references, so only those in attached cells exist to be found.
-        std::vector<RE::TESObjectREFR*> loaded;
+        // Triggers are temporary references, so only those in attached cells exist to be found. Held, so none is freed
+        // once the form map's lock is released.
+        std::vector<RE::NiPointer<RE::TESObjectREFR>> loaded;
         {
             const auto& [forms, lock] = RE::TESForm::GetAllForms();
             RE::BSAutoReadLock readLock{ lock };
@@ -3791,15 +3842,15 @@ namespace fusiontools {
                 for (const auto& entry : *forms) {
                     auto* ref = entry.second ? entry.second->IsReference() : nullptr;
                     if (ref && ref->parentCell && ref->parentCell->IsAttached() && !ref->IsDeleted() && ref->GetObjectReference()) {
-                        loaded.push_back(ref);
+                        loaded.emplace_back(ref);
                     }
                 }
             }
         }
         const auto origin = player->data.location;
         nlohmann::json triggers = nlohmann::json::array();
-        for (auto* ref : loaded) {
-            if (!HasBoundScript(*vm, ref, "RETriggerScript")) {
+        for (const auto& ref : loaded) {
+            if (!HasBoundScript(*vm, ref.get(), "RETriggerScript")) {
                 continue;
             }
             const auto* location = ref->GetCurrentLocation();
@@ -3807,7 +3858,7 @@ namespace fusiontools {
                 { "formID", FormIDString(ref->GetFormID()) },
                 { "type", EditorID(ref->GetObjectReference()) },
                 { "location", location ? FormName(location) : "" },
-                { "plugin", PluginName(ref) },
+                { "plugin", PluginName(ref.get()) },
                 { "distance", static_cast<std::int64_t>(ref->data.location.GetDistance(origin)) },
                 { "disabled", ref->IsDisabled() },
             });
@@ -3891,6 +3942,14 @@ namespace fusiontools {
         };
         AddWeaponAmmo(player, item, a_ammoCount, result);
         return result;
+    }
+
+    nlohmann::json DevToolsService::EquipOnPlayer(std::uint32_t a_formID, std::uint32_t a_ammoCount) const
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player) return ActionFailure("equipItem", i18n::Text("Player is not available"));
+        auto* form = RE::TESForm::GetFormByID(a_formID);
+        return EquipBaseItem(player, form ? form->As<RE::TESBoundObject>() : nullptr, a_ammoCount, "equipItem");
     }
 
     // The console route runs the engine's Actor::AddSpell/RemoveSpell (runtime addedSpells, abilities applied),
@@ -4104,6 +4163,7 @@ namespace fusiontools {
             AddWeaponAmmo(actor, item, a_request.value("ammoCount", 0u), result);
             return result;
         }
+        if (operation == "addAndEquip") return EquipBaseItem(actor, item, a_request.value("ammoCount", 0u), action);
         if (operation != "equipItem" && operation != "removeItem") return ActionFailure(action, i18n::Text("Unknown inventory action"));
         if (!actor->inventoryList) return ActionFailure(action, i18n::Text("Detailed inventory actions are unavailable for this actor/runtime"));
 
@@ -4438,12 +4498,12 @@ namespace fusiontools {
                 }
                 return RE::BSVisitControl::kContinue;
             });
-            RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) {
+            RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_part) {
                 ++geometries;
-                if (!a_geometry) {
+                if (!a_part) {
                     return RE::BSVisitControl::kContinue;
                 }
-                for (const auto& property : a_geometry->properties) {
+                for (const auto& property : a_part->properties) {
                     auto* shader = netimmerse_cast<RE::BSShaderProperty*>(property.get());
                     if (!shader || !shader->material ||
                         shader->material->GetType() != RE::BSShaderMaterial::Type::kLighting) {
@@ -4457,17 +4517,17 @@ namespace fusiontools {
                             lighting, shader->name.c_str(), diffuse, std::bit_cast<std::uint32_t>(lighting->specularColorScale)};
                         auto info = QueryF4FSMaterialInfoV2(queryF4FSV2, request);
                         if (!info.is_null()) {
-                            info["geometry"] = SafeText(a_geometry->name.c_str());
+                            info["geometry"] = SafeText(a_part->name.c_str());
                             result["f4fs"]["materials"].push_back(std::move(info));
                         } else if (result["f4fs"]["unmatched"].size() < kMaxTextureResourcesToCheck) {
                             // A miss is either an ordinary material or a key F4FS failed to resolve; the keys say which.
-                            result["f4fs"]["unmatched"].push_back({{"geometry", SafeText(a_geometry->name.c_str())},
+                            result["f4fs"]["unmatched"].push_back({{"geometry", SafeText(a_part->name.c_str())},
                                 {"materialPath", SafeText(shader->name.c_str())}, {"diffuse", SafeText(diffuse)}});
                         }
                     } else if (queryF4FS && lighting->textureSet && result["f4fs"]["materials"].size() < kMaxTextureResourcesToCheck) {
                         auto info = QueryF4FSMaterialInfo(queryF4FS, lighting->textureSet.get(), diffuse);
                         if (!info.is_null()) {
-                            info["geometry"] = SafeText(a_geometry->name.c_str());
+                            info["geometry"] = SafeText(a_part->name.c_str());
                             result["f4fs"]["materials"].push_back(std::move(info));
                         }
                     }
@@ -4487,7 +4547,7 @@ namespace fusiontools {
                             result["geometry"]["textures"].push_back({
                                 { "path", ResourcePath(rawPath, "Textures") },
                                 { "slot", slot },
-                                { "geometry", SafeText(a_geometry->name.c_str()) },
+                                { "geometry", SafeText(a_part->name.c_str()) },
                             });
                         }
                         const auto binding = RequiredTextureBinding(*lighting, slot);
@@ -4501,7 +4561,7 @@ namespace fusiontools {
                         result["missingTextures"].push_back({
                             { "path", path },
                             { "slot", slot },
-                            { "geometry", SafeText(a_geometry->name.c_str()) },
+                            { "geometry", SafeText(a_part->name.c_str()) },
                         });
                     }
                 }
@@ -4652,6 +4712,7 @@ namespace fusiontools {
     void DevToolsService::PollConsoleSelection()
     {
         console::Backend::Get().Poll();
+        AnimEventProbe::Poll();
         ActorLab::Poll();
         WeaponGraphProbe::ApplyPumpShotgunRangeProbe();
         if (auto result = PollGodModeChange()) {

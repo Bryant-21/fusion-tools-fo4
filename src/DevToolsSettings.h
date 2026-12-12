@@ -18,6 +18,7 @@ namespace fusiontools {
         [[nodiscard]] bool CopyFormIDOnSpawn() const;
         [[nodiscard]] std::uint32_t ConsoleCopyFields() const;
         [[nodiscard]] bool AutoGodMode() const;
+        [[nodiscard]] bool CharacterPreview() const;
         [[nodiscard]] bool EnhancedConsole() const;
         [[nodiscard]] bool ConsoleSelectionHighlight() const;
         [[nodiscard]] bool ConsoleHighlightOnlyWhileOpen() const;
@@ -44,6 +45,7 @@ namespace fusiontools {
         [[nodiscard]] bool HideTestEquipmentRecords() const;
         [[nodiscard]] bool HideCreatureEquipmentRecords() const;
         [[nodiscard]] bool HideUnplayableEquipmentRecords() const;
+        [[nodiscard]] bool HideCutEquipmentRecords() const;
         [[nodiscard]] bool IncludeWeaponAmmo() const;
         [[nodiscard]] std::uint32_t SpawnQuantity() const;
         [[nodiscard]] std::uint32_t EngineLabHotkey() const;
@@ -62,6 +64,7 @@ namespace fusiontools {
         void SetCopyFormIDOnSpawn(bool a_enabled);
         void SetConsoleCopyField(std::uint32_t a_field, bool a_enabled);
         void SetAutoGodMode(bool a_enabled);
+        void SetCharacterPreview(bool a_enabled);
         void SetEnhancedConsole(bool a_enabled);
         void SetConsoleSelectionHighlight(bool a_enabled);
         void SetConsoleHighlightOnlyWhileOpen(bool a_enabled);
@@ -84,6 +87,7 @@ namespace fusiontools {
         void SetHideTestEquipmentRecords(bool a_enabled);
         void SetHideCreatureEquipmentRecords(bool a_enabled);
         void SetHideUnplayableEquipmentRecords(bool a_enabled);
+        void SetHideCutEquipmentRecords(bool a_enabled);
         void SetSpawnQuantity(std::uint32_t a_quantity);
         void SetIncludeWeaponAmmo(bool a_enabled);
         void SetCameraFovOverride(bool a_enabled);
@@ -100,8 +104,9 @@ namespace fusiontools {
         void Save(std::string_view a_key, std::uint32_t a_value);
 
         std::atomic_bool copyFormIDOnSpawn_{false};
-        std::atomic_uint32_t consoleCopyFields_{1};
+        std::atomic_uint32_t consoleCopyFields_{0};
         std::atomic_bool autoGodMode_{false};
+        std::atomic_bool characterPreview_{false};
         std::atomic_bool enhancedConsole_{true};
         std::atomic_bool consoleSelectionHighlight_{true};
         std::atomic_bool consoleHighlightOnlyWhileOpen_{false};
@@ -126,6 +131,7 @@ namespace fusiontools {
         std::atomic_bool hideTestEquipmentRecords_{false};
         std::atomic_bool hideCreatureEquipmentRecords_{false};
         std::atomic_bool hideUnplayableEquipmentRecords_{false};
+        std::atomic_bool hideCutEquipmentRecords_{false};
         std::atomic_uint32_t spawnQuantity_{1};
         std::atomic_bool includeWeaponAmmo_{true};
         std::atomic_uint32_t engineLabHotkey_{0x24};

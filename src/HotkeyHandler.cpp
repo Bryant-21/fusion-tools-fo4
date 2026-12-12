@@ -122,7 +122,10 @@ namespace fusiontools {
         if (Matches(pressedVirtualKey, settings.WorkbenchHotkey())) {
             if (!workbench.IsOpen()) workbench.Toggle();
         } else if (Matches(pressedVirtualKey, settings.EngineLabHotkey())) {
-            if (!workbench.IsOpen() && !F4FXOwnsEngineLabKey(pressedVirtualKey)) workbench.OpenAt(ui::Page::Streaming);
+            // Home is also a caret key: leave it to a vanilla text field that has focus.
+            const auto* controls = RE::ControlMap::GetSingleton();
+            const bool typing = controls && controls->byTextEntryCount > 0;
+            if (!workbench.IsOpen() && !typing && !F4FXOwnsEngineLabKey(pressedVirtualKey)) workbench.OpenAt(ui::Page::Streaming);
         } else if (Matches(pressedVirtualKey, settings.FliesToggleHotkey())) {
             FliesProbe::ToggleRaceFlag();
         } else if (Matches(pressedVirtualKey, settings.FliesReportHotkey())) {

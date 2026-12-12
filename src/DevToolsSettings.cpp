@@ -1,6 +1,7 @@
 #include "fusionframework/Config.h"
 #include "fusionframework/Paths.h"
 #include "DevToolsSettings.h"
+#include "GameText.h"
 #include "ui/ConsoleSelection.h"
 #include "console/ConsoleLayout.h"
 
@@ -24,6 +25,7 @@ namespace fusiontools {
         constexpr auto kCopyFormIDOnSpawn = "CopyFormIDOnSpawn";
         constexpr auto kConsoleCopyFields = "ConsoleCopyFields";
         constexpr auto kAutoGodMode = "AutoGodMode";
+        constexpr auto kCharacterPreview = "CharacterPreview";
         constexpr auto kEnhancedConsole = "EnhancedConsole";
         constexpr auto kConsoleSelectionHighlight = "ConsoleSelectionHighlight";
         constexpr auto kConsoleHighlightOnlyWhileOpen = "ConsoleHighlightOnlyWhileOpen";
@@ -48,6 +50,7 @@ namespace fusiontools {
         constexpr auto kHideTestEquipmentRecords = "HideTestEquipmentRecords";
         constexpr auto kHideCreatureEquipmentRecords = "HideCreatureEquipmentRecords";
         constexpr auto kHideUnplayableEquipmentRecords = "HideUnplayableEquipmentRecords";
+        constexpr auto kHideCutEquipmentRecords = "HideCutEquipmentRecords";
         constexpr auto kSpawnQuantity = "SpawnQuantity";
         constexpr auto kIncludeWeaponAmmo = "IncludeWeaponAmmo";
         constexpr auto kEngineLab = "EngineLab";
@@ -80,7 +83,7 @@ namespace fusiontools {
             const bool saved = SettingsStore().Update([&](fusionframework::config::Document& document) {
                 document.Set(a_section, a_key, a_value);
             });
-            if (!saved) REX::WARN("FusionTools could not save setting {}", SettingsPath().string());
+            if (!saved) REX::WARN("FusionTools could not save setting {}", PathText(SettingsPath()));
             return saved;
         }
 
@@ -125,6 +128,7 @@ namespace fusiontools {
         const auto fields = static_cast<std::uint32_t>(document.GetInt(kSettingsSection, kConsoleCopyFields, 0)) & ui::kAllConsoleCopyFields;
         consoleCopyFields_.store(fields, std::memory_order_relaxed);
         autoGodMode_.store(ReadBool(document, kAutoGodMode), std::memory_order_relaxed);
+        characterPreview_.store(ReadBool(document, kCharacterPreview), std::memory_order_relaxed);
         enhancedConsole_.store(document.GetBool(kSettingsSection, kEnhancedConsole, true), std::memory_order_relaxed);
         consoleSelectionHighlight_.store(document.GetBool(kSettingsSection, kConsoleSelectionHighlight, true), std::memory_order_relaxed);
         consoleHighlightOnlyWhileOpen_.store(ReadBool(document, kConsoleHighlightOnlyWhileOpen), std::memory_order_relaxed);
@@ -153,6 +157,7 @@ namespace fusiontools {
             ReadBool(document, kHideCreatureEquipmentRecords), std::memory_order_relaxed);
         hideUnplayableEquipmentRecords_.store(
             ReadBool(document, kHideUnplayableEquipmentRecords), std::memory_order_relaxed);
+        hideCutEquipmentRecords_.store(ReadBool(document, kHideCutEquipmentRecords), std::memory_order_relaxed);
         spawnQuantity_.store(ReadSpawnQuantity(document), std::memory_order_relaxed);
         includeWeaponAmmo_.store(document.GetBool(kSettingsSection, kIncludeWeaponAmmo, true), std::memory_order_relaxed);
         engineLabHotkey_.store(ReadHotkey(document, kEngineLab, 0x24), std::memory_order_relaxed);
@@ -172,11 +177,11 @@ namespace fusiontools {
             const auto recent = document.GetString(kUiSection, kRecentPlugins, "");
             for (std::size_t start = 0; start < recent.size() && recentPlugins_.size() < kMaxRecentPlugins;) {
                 const auto end = std::min(recent.find('|', start), recent.size());
-                if (end > start) recentPlugins_.push_back(recent.substr(start, end - start));
+                if (end > start) recentPlugins_.push_back(AnsiText(recent.substr(start, end - start)));
                 start = end + 1;
             }
             lastPage_ = document.GetString(kUiSection, kLastPage, "");
-            lastPlugin_ = document.GetString(kUiSection, kLastPlugin, "");
+            lastPlugin_ = AnsiText(document.GetString(kUiSection, kLastPlugin, ""));
             if (lastPlugin_.empty()) lastPlugin_ = "*";
             textInputs_ = nlohmann::json::parse(document.GetString(kUiSection, kTextInputs, ""), nullptr, false);
             if (!textInputs_.is_object()) textInputs_ = nlohmann::json::object();
@@ -199,7 +204,7 @@ namespace fusiontools {
             FliesToggleHotkey(),
             FliesReportHotkey(),
             FliesActorSwapHotkey(),
-            SettingsPath().string());
+            PathText(SettingsPath()));
     }
 
     bool DevToolsSettings::CopyFormIDOnSpawn() const
@@ -388,15 +393,26 @@ namespace fusiontools {
         Save(kAutoGodMode, a_enabled);
     }
 
+    bool DevToolsSettings::CharacterPreview() const
+    {
+        return characterPreview_.load(std::memory_order_relaxed);
+    }
+
+    void DevToolsSettings::SetCharacterPreview(bool a_enabled)
+    {
+        characterPreview_.store(a_enabled, std::memory_order_relaxed);
+        Save(kCharacterPreview, a_enabled);
+    }
+
     void DevToolsSettings::ResetSettingsPage()
     {
         const bool saved = SettingsStore().Update([](fusionframework::config::Document& document) {
-            for (const auto* key : { kCopyFormIDOnSpawn, kConsoleCopyFields, kAutoGodMode, kEnhancedConsole, kConsoleSelectionHighlight,
+            for (const auto* key : { kCopyFormIDOnSpawn, kConsoleCopyFields, kAutoGodMode, kCharacterPreview, kEnhancedConsole, kConsoleSelectionHighlight,
                      kConsoleHighlightOnlyWhileOpen, kConsoleHideWithMenus, kConsoleShowInvisible, kConsoleAutoPRID, kConsoleClickPlayer, kConsoleClickInvisible, kDumpConsoleSelectionToLog,
                      kLogCatalogRequests })
                 document.Remove(kSettingsSection, key);
         });
-        if (!saved) REX::WARN("FusionTools could not reset settings in {}", SettingsPath().string());
+        if (!saved) REX::WARN("FusionTools could not reset settings in {}", PathText(SettingsPath()));
         Load();
     }
 
@@ -505,6 +521,17 @@ namespace fusiontools {
         Save(kHideUnplayableEquipmentRecords, a_enabled);
     }
 
+    bool DevToolsSettings::HideCutEquipmentRecords() const
+    {
+        return hideCutEquipmentRecords_.load(std::memory_order_relaxed);
+    }
+
+    void DevToolsSettings::SetHideCutEquipmentRecords(bool a_enabled)
+    {
+        hideCutEquipmentRecords_.store(a_enabled, std::memory_order_relaxed);
+        Save(kHideCutEquipmentRecords, a_enabled);
+    }
+
     void DevToolsSettings::SetSpawnQuantity(std::uint32_t a_quantity)
     {
         const auto quantity = std::clamp(a_quantity, 1u, 10000u);
@@ -561,7 +588,7 @@ namespace fusiontools {
             if (lastPlugin_ == a_plugin) return;
             lastPlugin_ = a_plugin;
         }
-        Put(kUiSection, kLastPlugin, a_plugin);
+        Put(kUiSection, kLastPlugin, Utf8(a_plugin));
     }
 
     nlohmann::json DevToolsSettings::TextInputs() const
@@ -593,7 +620,7 @@ namespace fusiontools {
                 joined += (joined.empty() ? "" : "|") + plugin;
             }
         }
-        Put(kUiSection, kRecentPlugins, joined);
+        Put(kUiSection, kRecentPlugins, Utf8(joined));
     }
 
     void DevToolsSettings::SetLastPage(std::string a_page)

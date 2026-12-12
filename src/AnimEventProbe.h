@@ -8,6 +8,8 @@ namespace fusiontools {
         static void WatchBaseForm(std::uint32_t a_baseFormID);
 
         static void Install();
+        // Main thread: resolves the watched actor for the hooks, which run on animation job threads.
+        static void Poll();
         static void SetEnabled(bool a_enabled);
         [[nodiscard]] static bool IsEnabled();
 

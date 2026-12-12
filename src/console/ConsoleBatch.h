@@ -20,6 +20,7 @@ namespace fusiontools::console {
             if (first != std::string_view::npos) {
                 line = line.substr(first, line.find_last_not_of(" \t") - first + 1);
                 if (line.size() > Session::kMaxCommand) return {{}, i18n::Text("A command exceeds 512 bytes")};
+                if (HasFormatCode(line)) return {{}, i18n::Text("Commands cannot contain %, which the game console reads as a format code")};
                 result.commands.emplace_back(line); // Preserve case, arguments and all leading FormID zeros.
                 if (result.commands.size() > maxCommands) return {{}, i18n::Text("Batch exceeds 256 commands")};
             }

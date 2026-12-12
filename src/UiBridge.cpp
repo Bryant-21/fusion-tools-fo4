@@ -2,6 +2,7 @@
 #include "GameIDs.h"
 
 #include "CameraFovController.h"
+#include "CharacterView.h"
 #include "DevToolsService.h"
 #include "DevToolsSettings.h"
 #include "console/ConsoleBackend.h"
@@ -11,6 +12,7 @@
 #include "ui/DevToolsUI.h"
 #include "ui/Model.h"
 #include "ui/Post.h"
+#include "ui/ConsoleInput.h"
 #include "ui/ConsoleSelection.h"
 #include "ui/UiText.h"
 #include "fusionui/Tasks.h"
@@ -48,39 +50,7 @@ namespace fusiontools {
 
     bool UiBridge::CopyTextToClipboard(std::string_view a_text)
     {
-        if (a_text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-            return false;
-        }
-        const auto wideLength = MultiByteToWideChar(CP_UTF8, 0, a_text.data(),
-            static_cast<int>(a_text.size()), nullptr, 0);
-        if (wideLength <= 0) {
-            return false;
-        }
-        const auto bytes = static_cast<SIZE_T>(wideLength + 1) * sizeof(wchar_t);
-        auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (!memory) {
-            return false;
-        }
-        auto* buffer = static_cast<wchar_t*>(GlobalLock(memory));
-        if (!buffer) {
-            GlobalFree(memory);
-            return false;
-        }
-        MultiByteToWideChar(CP_UTF8, 0, a_text.data(), static_cast<int>(a_text.size()), buffer, wideLength);
-        buffer[wideLength] = L'\0';
-        GlobalUnlock(memory);
-
-        if (!OpenClipboard(nullptr)) {
-            GlobalFree(memory);
-            return false;
-        }
-        EmptyClipboard();
-        const auto stored = SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
-        CloseClipboard();
-        if (!stored) {
-            GlobalFree(memory);
-        }
-        return stored;
+        return ui::WriteClipboardText(a_text);
     }
 
     namespace {
@@ -91,6 +61,22 @@ namespace fusiontools {
                 { "success", a_success },
                 { "message", std::move(a_message) },
             };
+        }
+
+        // At the title screen the player exists without a cell or set-up actor values, and a console command first
+        // runs the engine's pre-load reset there (`cow` hangs the game).
+        bool ChangesGame(std::string_view a_action)
+        {
+            static constexpr std::string_view kActions[] = {
+                "setGodMode", "setPlayerCollision", "consoleSelectionAction", "addSpell", "removeSpell", "targetAction",
+                "runCommandPreset", "executeCommand", "teleportBookmark", "sendScriptStoryEvent", "startStoryNodeQuests",
+                "fireEncounterTrigger", "playHolotape", "stopHolotape", "forceWeather", "warpToReference",
+                "releaseWeatherOverride", "setGameHour", "setTimeScale", "setActorValue", "teleportInteriorCell",
+                "teleportExteriorCell", "teleportWorldspace", "beginObjectPlacement", "forceStartQuest",
+                "dumpQuestVariables", "setQuestStage", "stopQuest", "resetQuest", "spawnCreature", "spawnForm", "addItem",
+                "equipItem", "spawnLeveled",
+            };
+            return std::ranges::find(kActions, a_action) != std::end(kActions);
         }
 
         void CloseConsoleIfOpen()
@@ -130,6 +116,14 @@ namespace fusiontools {
                 static REL::Relocation<RE::NiPointer<RE::NiAVObject>*> geometry{ ids::Console::NonRefPick3D };
                 if (picked && (RE::Console::GetCurrentPickREFR() || geometry->get())) service.CaptureConsoleClick(geometry->get(), false);
                 return;
+            }
+
+            if (ChangesGame(action)) {
+                const auto* player = RE::PlayerCharacter::GetSingleton();
+                if (!player || !player->parentCell) {
+                    PushActionResult(Result(action, false, i18n::Text("Player is not available")));
+                    return;
+                }
             }
 
             if (action == "uiOpened") {
@@ -212,6 +206,18 @@ namespace fusiontools {
                 DevToolsSettings::Get().SetConsoleAutoPRID(request.value("enabled", false));
                 console::Backend::Get().Poll(); PushSettings(); return;
             }
+            if (action == "setCharacterPreview") {
+                DevToolsSettings::Get().SetCharacterPreview(request.value("enabled", false));
+                PushSettings();
+                return;
+            }
+            if (action == "setCharacterView") {
+                const auto active = request.value("active", false);
+                CharacterView::SetActive(active);
+                // A paused game never redraws the character after an equip.
+                fusionui::SetPausesGame(ui::DevToolsUI::Get(), !active);
+                return;
+            }
             if (action == "setAutoGodMode") {
                 const auto enabled = request.value("enabled", false);
                 DevToolsSettings::Get().SetAutoGodMode(enabled);
@@ -290,6 +296,8 @@ namespace fusiontools {
                     settings.SetHideCreatureEquipmentRecords(enabled);
                 } else if (filter == "unplayable-records") {
                     settings.SetHideUnplayableEquipmentRecords(enabled);
+                } else if (filter == "cut-records") {
+                    settings.SetHideCutEquipmentRecords(enabled);
                 }
                 PushSettings();
                 return;
@@ -677,7 +685,7 @@ namespace fusiontools {
                 action == "setQuestStage" ||
                 action == "stopQuest" || action == "resetQuest" ||
                 action == "spawnCreature" || action == "spawnForm" ||
-                action == "addItem" || action == "spawnLeveled") {
+                action == "addItem" || action == "equipItem" || action == "spawnLeveled") {
                 const auto formID = request.contains("formID") ? ParseFormID(request["formID"]) : std::nullopt;
                 if (!formID) {
                     PushActionResult(Result(action, false, i18n::Text("Invalid FormID")));
@@ -707,6 +715,10 @@ namespace fusiontools {
                         service.StopQuest(*formID, request.value("confirmed", false)) :
                         service.ResetQuest(*formID, request.value("confirmed", false)));
                     PushQuestDetails(*formID);
+                    return;
+                }
+                if (action == "equipItem") {
+                    PushActionResult(service.EquipOnPlayer(*formID, request.value("ammoCount", 0u)));
                     return;
                 }
                 const auto count = request.value("count", 1u);
@@ -845,6 +857,7 @@ namespace fusiontools {
         ui::Model::Get().Set(ui::Channel::Settings, nlohmann::json{
             { "godMode", DevToolsService::Get().IsGodMode() },
             { "autoGodMode", settings.AutoGodMode() },
+            { "characterPreview", settings.CharacterPreview() },
             { "enhancedConsole", settings.EnhancedConsole() },
             { "consoleSelectionHighlight", settings.ConsoleSelectionHighlight() },
             { "consoleHighlightOnlyWhileOpen", settings.ConsoleHighlightOnlyWhileOpen() },
@@ -865,6 +878,7 @@ namespace fusiontools {
             { "hideTestEquipmentRecords", settings.HideTestEquipmentRecords() },
             { "hideCreatureEquipmentRecords", settings.HideCreatureEquipmentRecords() },
             { "hideUnplayableEquipmentRecords", settings.HideUnplayableEquipmentRecords() },
+            { "hideCutEquipmentRecords", settings.HideCutEquipmentRecords() },
             { "spawnQuantity", settings.SpawnQuantity() },
             { "includeWeaponAmmo", settings.IncludeWeaponAmmo() },
             { "recentPlugins", settings.RecentPlugins() },
@@ -931,7 +945,12 @@ namespace fusiontools::ui {
             return;
         }
         fusionui::QueueGameTask([request = std::move(a_request)] {
-            UiBridge::Get().HandleAction(request);
+            // HandleAction's own catch reports through PushActionResult, which can throw too; the task thunk has no catch.
+            try {
+                UiBridge::Get().HandleAction(request);
+            } catch (const std::exception& error) {
+                REX::WARN("FusionTools UI action failed: {}", error.what());
+            }
         });
     }
 }

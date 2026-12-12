@@ -1,6 +1,6 @@
 #include "ui/EngineLab.h"
 
-#include "ui/EngineSource.h"
+#include "ui/Model.h"
 #include "ui/Post.h"
 #include "ui/UiText.h"
 #include "ui/Widgets.h"
@@ -35,15 +35,15 @@ namespace fusiontools::ui::lab {
         };
 
         struct State {
-            Clock::time_point lastStreamingRefresh{};
+            Clock::time_point nextStreamingRequest{};
             bool streamingPaused = false;
             Ring requested, loaded, references, events;
             std::uint64_t previousLoadingEventCount = 0;
+            JsonPtr sampled;
             nlohmann::json cell = nlohmann::json::object();
             nlohmann::json scannedCell;
             nlohmann::json loading = nlohmann::json::object();
-            Clock::time_point lastWorldRefresh{};
-            nlohmann::json world = nlohmann::json::object();
+            Clock::time_point nextWorldRequest{};
         };
 
         State& S() {
@@ -108,20 +108,27 @@ namespace fusiontools::ui::lab {
     void DrawStreaming() {
         auto& s = S();
         const auto now = Clock::now();
-        if (!s.streamingPaused &&
-            (s.lastStreamingRefresh == Clock::time_point{} || now - s.lastStreamingRefresh >= std::chrono::milliseconds(500))) {
-            const auto snapshot = engine::CellSnapshot(false);
-            s.cell = snapshot;
-            s.loading = engine::LoadingEvents();
-            const auto& cell = w::Obj(snapshot, "cell");
-            const auto& loading = w::Obj(snapshot, "loading");
-            const auto total = static_cast<std::uint64_t>(w::Num(s.loading, "total"));
-            s.requested.Push(static_cast<float>(w::Num(loading, "totalToLoad")));
-            s.loaded.Push(static_cast<float>(w::Num(loading, "loaded")));
-            s.references.Push(static_cast<float>(w::Num(cell, "referenceCount")));
-            s.events.Push(static_cast<float>(total >= s.previousLoadingEventCount ? total - s.previousLoadingEventCount : 0));
-            s.previousLoadingEventCount = total;
-            s.lastStreamingRefresh = now;
+        // Draw runs on the render thread, so the engine is read on the game thread and arrives through the channel.
+        if (!s.streamingPaused && now >= s.nextStreamingRequest) {
+            Post("requestDiagnostics", {{"scanReferences", false}});
+            s.nextStreamingRequest = now + std::chrono::milliseconds(500);
+        }
+        if (const auto diagnostics = Model::Get().Get(Channel::Diagnostics); diagnostics && diagnostics != s.sampled) {
+            s.sampled = diagnostics;
+            const auto& snapshot = w::Obj(*diagnostics, "cell");
+            if (snapshot.contains("referenceScan")) s.scannedCell = snapshot;
+            if (!s.streamingPaused) {
+                s.cell = snapshot;
+                s.loading = w::Obj(*diagnostics, "loading");
+                const auto& cell = w::Obj(snapshot, "cell");
+                const auto& loading = w::Obj(snapshot, "loading");
+                const auto total = static_cast<std::uint64_t>(w::Num(s.loading, "total"));
+                s.requested.Push(static_cast<float>(w::Num(loading, "totalToLoad")));
+                s.loaded.Push(static_cast<float>(w::Num(loading, "loaded")));
+                s.references.Push(static_cast<float>(w::Num(cell, "referenceCount")));
+                s.events.Push(static_cast<float>(total >= s.previousLoadingEventCount ? total - s.previousLoadingEventCount : 0));
+                s.previousLoadingEventCount = total;
+            }
         }
         if (w::Button((s.streamingPaused ? i18n::Text("Resume sampling") : i18n::Text("Pause sampling")).c_str())) s.streamingPaused = !s.streamingPaused;
         ImGui::SameLine();
@@ -132,7 +139,7 @@ namespace fusiontools::ui::lab {
             s.events.Clear();
         }
         ImGui::SameLine();
-        if (w::Button(i18n::Text("Scan current cell").c_str())) s.scannedCell = engine::CellSnapshot(true);
+        if (w::Button(i18n::Text("Scan current cell").c_str())) Post("requestDiagnostics", {{"scanReferences", true}});
         ImGui::SameLine();
         if (w::Button(i18n::Text("Export streaming capture").c_str())) {
             nlohmann::json samples = nlohmann::json::array();
@@ -237,12 +244,15 @@ namespace fusiontools::ui::lab {
     void DrawWorld() {
         auto& s = S();
         const auto now = Clock::now();
-        if (s.lastWorldRefresh == Clock::time_point{} || now - s.lastWorldRefresh >= std::chrono::milliseconds(250)) {
-            s.world = engine::CellSnapshot(false);
-            s.lastWorldRefresh = now;
+        if (now >= s.nextWorldRequest) {
+            Post("requestDiagnostics", {{"scanReferences", false}});
+            s.nextWorldRequest = now + std::chrono::milliseconds(250);
         }
-        const auto& player = w::Obj(s.world, "player");
-        const auto& cell = w::Obj(s.world, "cell");
+        static const nlohmann::json empty = nlohmann::json::object();
+        const auto diagnostics = Model::Get().Get(Channel::Diagnostics);
+        const auto& world = diagnostics ? w::Obj(*diagnostics, "cell") : empty;
+        const auto& player = w::Obj(world, "player");
+        const auto& cell = w::Obj(world, "cell");
         StatCards({{i18n::Text("Player").c_str(), w::Hex(w::Str(player, "formID"))},
                    {i18n::Text("Position").c_str(), std::format("{}, {}, {}", w::Str(player, "x", "—"), w::Str(player, "y", "—"), w::Str(player, "z", "—"))},
                    {i18n::Text("Cell").c_str(), w::First({w::Str(cell, "editorID"), w::Str(cell, "name")}, "—")}});

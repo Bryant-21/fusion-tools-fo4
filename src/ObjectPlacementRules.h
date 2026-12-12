@@ -39,9 +39,14 @@ namespace fusiontools::placement {
         float distance = 250;
         float height = 0;
         bool snapToGround = true;
+        float liftHeld = 0;
 
         void Elevate(float lower, float raise, float seconds) {
-            height = std::clamp(height + (raise - lower) * 64 * std::clamp(seconds, 0.0F, 0.1F), -2048.0F, 2048.0F);
+            const float step = std::clamp(seconds, 0.0F, 0.1F);
+            // Fine for the first second, then ever faster, so an aircraft can be taken up high.
+            liftHeld = raise == lower ? 0 : liftHeld + step;
+            const float rate = std::min(64 + 320 * std::max(liftHeld - 1, 0.0F), 960.0F);
+            height = std::clamp(height + (raise - lower) * rate * step, -2048.0F, 8192.0F);
         }
 
         void Rotate(float left, float right, float seconds) {
@@ -50,7 +55,7 @@ namespace fusiontools::placement {
         }
 
         void Wheel(bool closer, bool raise) {
-            if (raise) height = std::clamp(height + (closer ? 10 : -10), -2048.0F, 2048.0F);
+            if (raise) height = std::clamp(height + (closer ? 10 : -10), -2048.0F, 8192.0F);
             else distance = std::clamp(distance + (closer ? -20 : 20), 60.0F, 2048.0F);
         }
     };

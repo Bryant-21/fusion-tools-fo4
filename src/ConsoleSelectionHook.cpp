@@ -27,22 +27,32 @@ namespace fusiontools::ConsoleSelectionHook {
             // ProcessConsoleLog drains the buffer even while its Scaleform movie is hidden.
             const bool consumesOutput = a_message.type == RE::UI_MESSAGE_TYPE::kUpdate ||
                 a_message.type == RE::UI_MESSAGE_TYPE::kShow;
-            if (consumesOutput) console::Backend::Get().CaptureNativeOutput();
+            // An exception must not unwind through the engine's vfunc caller.
+            const auto guarded = [](auto&& a_work) {
+                try {
+                    a_work();
+                } catch (const std::exception& error) {
+                    REX::WARN("FusionTools console hook: {}", error.what());
+                }
+            };
+            if (consumesOutput) guarded([] { console::Backend::Get().CaptureNativeOutput(); });
             const auto result = original(a_console, a_message);
-            if (consumesOutput) console::Backend::Get().CaptureNativeOutput();
-            const auto& settings = DevToolsSettings::Get();
-            if ((settings.EnhancedConsole() || settings.ConsoleSelectionHighlight() || settings.ConsoleAutoPRID() ||
-                    settings.ConsoleShowInvisible()) &&
-                (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kForceHide)) {
-                console::Backend::Get().NativeMenuClosed();
-            }
-            if ((settings.EnhancedConsole() || settings.ConsoleHighlightOnlyWhileOpen()) && a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
-                console::Backend::Get().NativeMenuShown();
-            }
-            if (click) {
-                static REL::Relocation<RE::NiPointer<RE::NiAVObject>*> geometry{ ids::Console::NonRefPick3D };
-                DevToolsService::Get().CaptureConsoleClick(geometry->get());
-            }
+            guarded([&] {
+                if (consumesOutput) console::Backend::Get().CaptureNativeOutput();
+                const auto& settings = DevToolsSettings::Get();
+                if ((settings.EnhancedConsole() || settings.ConsoleSelectionHighlight() || settings.ConsoleAutoPRID() ||
+                        settings.ConsoleShowInvisible()) &&
+                    (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kForceHide)) {
+                    console::Backend::Get().NativeMenuClosed();
+                }
+                if ((settings.EnhancedConsole() || settings.ConsoleHighlightOnlyWhileOpen()) && a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
+                    console::Backend::Get().NativeMenuShown();
+                }
+                if (click) {
+                    static REL::Relocation<RE::NiPointer<RE::NiAVObject>*> geometry{ ids::Console::NonRefPick3D };
+                    DevToolsService::Get().CaptureConsoleClick(geometry->get());
+                }
+            });
             return result;
         }
     }

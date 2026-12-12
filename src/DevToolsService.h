@@ -50,7 +50,6 @@ namespace fusiontools {
         void InvalidateCatalogIndex() const;
         struct PreparedCatalog;
         void RecordAction(const nlohmann::json& a_result) const;
-        void ResetPlayerCollisionState();
         void BeginSaveLoad();
         void FinishSaveLoad(bool a_success);
         void CancelAutoGodMode();
@@ -78,6 +77,7 @@ namespace fusiontools {
         [[nodiscard]] nlohmann::json BuildRandomEncounters() const;
         [[nodiscard]] nlohmann::json FireEncounterTrigger(std::uint32_t a_formID) const;
         [[nodiscard]] nlohmann::json AddItemToInventory(std::uint32_t a_formID, std::uint32_t a_count, std::uint32_t a_ammoCount = 0) const;
+        [[nodiscard]] nlohmann::json EquipOnPlayer(std::uint32_t a_formID, std::uint32_t a_ammoCount) const;
         [[nodiscard]] nlohmann::json ChangeSpell(std::uint32_t a_actorID, std::uint32_t a_spellID, bool a_add) const;
         [[nodiscard]] nlohmann::json TeleportToInteriorCell(std::uint32_t a_formID) const;
         [[nodiscard]] nlohmann::json TeleportToExteriorCell(std::uint32_t a_formID) const;
@@ -136,7 +136,8 @@ namespace fusiontools {
         void EnsureCatalogIndex() const;
         void StartEditorIDIndexing();
         void LoadUserState();
-        void SaveUserState() const;
+        bool SaveUserState() const;
+        nlohmann::json Saved(std::string a_action, std::string a_message) const;
         void ApplyPendingBookmarkTeleport() const;
         [[nodiscard]] std::optional<nlohmann::json> PollGodModeChange();
         void PollAutoGodMode();
@@ -199,7 +200,6 @@ namespace fusiontools {
         mutable std::mutex godModeMutex_;
         mutable std::optional<PendingGodModeChange> pendingGodModeChange_;
         AutoGodModeLoadState autoGodModeLoad_;
-        mutable std::atomic_bool playerCollisionEnabled_{true};
 
         std::jthread consoleMonitor_;
         std::jthread editorIDIndexer_;

@@ -31,7 +31,6 @@ namespace fusiontools {
         RE::ObjectRefHandle pinned;
         std::atomic_uint32_t pinnedID{};
         std::atomic_bool recording{};
-        RE::BSTSmartPointer<RE::BSAnimationGraphManager> graphManager;
         std::atomic<const void*> graphSink{};
         std::mutex eventsMutex;
         std::deque<Json> events;
@@ -125,6 +124,8 @@ namespace fusiontools {
                 data["variables"].push_back({{"name", variable.name}, {"type", variable.type}, {"value", value},
                     {"original", variable.original}, {"history", variable.history}, {"changed", Clock::now() - variable.changedAt < std::chrono::seconds(2)}});
             }
+            // Only the address: a held reference would keep the manager alive after its actor unloads.
+            RE::BSTSmartPointer<RE::BSAnimationGraphManager> graphManager;
             actor->GetAnimationGraphManagerImpl(graphManager);
             graphSink = graphManager ? static_cast<RE::BSTEventSink<RE::BSAnimationGraphEvent>*>(graphManager.get()) : nullptr;
             if (const auto* values = RE::ActorValue::GetSingleton(); values && values->health)
@@ -183,7 +184,7 @@ namespace fusiontools {
             std::ofstream file(path);
             if (!file) return Result(false, "Could not create actor report");
             file << data->dump(2, ' ', false, Json::error_handler_t::replace);
-            return Result(file.good(), "Exported " + path.string());
+            return Result(file.good(), "Exported " + PathText(path));
         }
 
         class HitSink final : public RE::BSTEventSink<RE::TESHitEvent> {
@@ -325,7 +326,6 @@ namespace fusiontools {
         pinnedID = 0;
         pinned = {};
         graphSink = nullptr;
-        graphManager.reset();
         runningSteps.clear();
         runningName.clear();
         nextStep = 0;
@@ -416,6 +416,7 @@ namespace fusiontools {
         auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
         if (!actor || !actor->Get3D()) {
             recording = false;
+            graphSink = nullptr;
             runningSteps.clear();
             latest.update({{"success", false}, {"loaded3D", false}, {"message", i18n::Text("Pinned actor is unloaded. Copy or export the captured report, reload it, or pin another actor.")}});
             Publish(); return;
