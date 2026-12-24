@@ -2,6 +2,7 @@
 #include "GameIDs.h"
 
 #include "CameraFovController.h"
+#include "FilmCamera.h"
 #include "CharacterView.h"
 #include "DevToolsService.h"
 #include "DevToolsSettings.h"
@@ -16,6 +17,7 @@
 #include "ui/ConsoleSelection.h"
 #include "ui/UiText.h"
 #include "fusionui/Tasks.h"
+#include "fusionui/fo4/MenuRefs.h"
 
 #include <Windows.h>
 
@@ -81,9 +83,8 @@ namespace fusiontools {
 
         void CloseConsoleIfOpen()
         {
-            auto* ui = RE::UI::GetSingleton();
             auto* messages = RE::UIMessageQueue::GetSingleton();
-            if (!ui || !messages || !ui->GetMenuOpen(RE::Console::MENU_NAME)) {
+            if (!messages || !fusionui::fo4::menurefs::IsOpen<RE::Console>()) {
                 return;
             }
             messages->AddMessage(RE::Console::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
@@ -456,6 +457,30 @@ namespace fusiontools {
                     PushActionResult(controller.SetField(
                         request.value("field", ""),
                         request.value("value", 0.0f)));
+                }
+                PushCameraFov();
+                return;
+            }
+            if (action == "setFilmCameraEnabled") {
+                const auto enabled = request.value("enabled", false);
+                DevToolsSettings::Get().SetFilmCameraEnabled(enabled);
+                if (!enabled) FilmCamera::SetShot(FilmCamera::kOff);
+                PushSettings();
+                PushCameraFov();
+                return;
+            }
+            if (action == "setFilmCamera") {
+                if (request.contains("shot")) {
+                    FilmCamera::SetShot(request.value("shot", FilmCamera::kOff));
+                } else if (request.value("reset", false)) {
+                    FilmCamera::ResetShot();
+                    DevToolsSettings::Get().SaveFilmShots();
+                } else if (const int shot = FilmCamera::Shot(); shot != FilmCamera::kOff) {
+                    const auto index = static_cast<std::size_t>(shot);
+                    auto& settings = DevToolsSettings::Get();
+                    const auto now = settings.FilmShot(index);
+                    settings.SetFilmShot(index, { request.value("angle", now.angle), request.value("height", now.height), request.value("distance", now.distance) });
+                    settings.SaveFilmShots();
                 }
                 PushCameraFov();
                 return;
@@ -858,6 +883,7 @@ namespace fusiontools {
             { "godMode", DevToolsService::Get().IsGodMode() },
             { "autoGodMode", settings.AutoGodMode() },
             { "characterPreview", settings.CharacterPreview() },
+            { "filmCamera", settings.FilmCameraEnabled() },
             { "enhancedConsole", settings.EnhancedConsole() },
             { "consoleSelectionHighlight", settings.ConsoleSelectionHighlight() },
             { "consoleHighlightOnlyWhileOpen", settings.ConsoleHighlightOnlyWhileOpen() },
@@ -918,7 +944,14 @@ namespace fusiontools {
 
     void UiBridge::PushCameraFov()
     {
-        ui::Model::Get().Set(ui::Channel::CameraFov, CameraFovController::Get().BuildState());
+        auto state = CameraFovController::Get().BuildState();
+        const int shot = FilmCamera::Shot();
+        state["film"] = { { "enabled", DevToolsSettings::Get().FilmCameraEnabled() }, { "shot", shot } };
+        if (shot != FilmCamera::kOff) {
+            const auto framing = DevToolsSettings::Get().FilmShot(static_cast<std::size_t>(shot));
+            state["film"].update({ { "angle", framing.angle }, { "height", framing.height }, { "distance", framing.distance } });
+        }
+        ui::Model::Get().Set(ui::Channel::CameraFov, std::move(state));
     }
 
     void UiBridge::PushWorkspaceState()

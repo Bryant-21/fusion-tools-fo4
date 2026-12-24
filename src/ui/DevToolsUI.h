@@ -20,8 +20,6 @@ namespace fusiontools::ui {
         void OpenAt(Page page);
         void Close();
         bool IsOpen() const;
-        // Windows virtual-key codes.
-        void SetCloseKeys(std::uint32_t workbench, std::uint32_t engineLab);
 
         void Draw(const fusionui::FrameContext& frame) override;
         void OnContextCreated(const fusionui::FrameContext& frame) override;
@@ -43,7 +41,7 @@ namespace fusiontools::ui {
         void ToggleRail();
         void DrawRail();
         void DrawPage();
-        void DrawStatusBar(const fusionui::FrameContext& frame);
+        void DrawStatusBar();
         void DrawModernBody(ImVec2 origin, ImVec2 size, bool sharedSettings);
         // The character view needs the room: both panels narrow while it shows, without changing the saved choice.
         bool SidebarCompact() const { return sidebarCollapsed_ || characterView_; }
@@ -68,8 +66,6 @@ namespace fusiontools::ui {
         float sidebarWidth_{0.0F};  // unscaled
         bool settingsToggle_{false};
         bool settingsOpenAtClick_{false};
-        std::atomic<std::uint32_t> workbenchKey_{0};
-        std::atomic<std::uint32_t> engineLabKey_{0};
         nlohmann::json lastTextInputs_;
         std::chrono::steady_clock::time_point textInputsChangedAt_{};
         bool textInputsDirty_ = false;

@@ -2,6 +2,8 @@
 
 #include "pch.h"
 
+#include "FilmCameraRules.h"
+
 #include <array>
 
 namespace fusiontools {
@@ -19,6 +21,7 @@ namespace fusiontools {
         [[nodiscard]] std::uint32_t ConsoleCopyFields() const;
         [[nodiscard]] bool AutoGodMode() const;
         [[nodiscard]] bool CharacterPreview() const;
+        [[nodiscard]] bool FilmCameraEnabled() const;
         [[nodiscard]] bool EnhancedConsole() const;
         [[nodiscard]] bool ConsoleSelectionHighlight() const;
         [[nodiscard]] bool ConsoleHighlightOnlyWhileOpen() const;
@@ -48,13 +51,12 @@ namespace fusiontools {
         [[nodiscard]] bool HideCutEquipmentRecords() const;
         [[nodiscard]] bool IncludeWeaponAmmo() const;
         [[nodiscard]] std::uint32_t SpawnQuantity() const;
-        [[nodiscard]] std::uint32_t EngineLabHotkey() const;
-        [[nodiscard]] std::uint32_t WorkbenchHotkey() const;
-        [[nodiscard]] std::uint32_t FliesToggleHotkey() const;
-        [[nodiscard]] std::uint32_t FliesReportHotkey() const;
-        [[nodiscard]] std::uint32_t FliesActorSwapHotkey() const;
+        // A key changed in FusionTools.toml [Hotkeys], where they lived before 2.1.0, moves to FusionUI.toml, where the
+        // Keybindings page saves them. Call at plugin load, before the framework reads that file for our keys.
+        static void MoveHotkeys();
         [[nodiscard]] bool CameraFovOverride() const;
         [[nodiscard]] float CameraFov(std::size_t a_index) const;
+        [[nodiscard]] FilmCamera::Framing FilmShot(std::size_t a_shot) const;
         [[nodiscard]] std::vector<std::string> RecentPlugins() const;
         [[nodiscard]] std::string LastPage() const;
         // "*" (the default) = All plugins.
@@ -65,6 +67,7 @@ namespace fusiontools {
         void SetConsoleCopyField(std::uint32_t a_field, bool a_enabled);
         void SetAutoGodMode(bool a_enabled);
         void SetCharacterPreview(bool a_enabled);
+        void SetFilmCameraEnabled(bool a_enabled);
         void SetEnhancedConsole(bool a_enabled);
         void SetConsoleSelectionHighlight(bool a_enabled);
         void SetConsoleHighlightOnlyWhileOpen(bool a_enabled);
@@ -92,6 +95,9 @@ namespace fusiontools {
         void SetIncludeWeaponAmmo(bool a_enabled);
         void SetCameraFovOverride(bool a_enabled);
         void SetCameraFov(std::size_t a_index, float a_value);
+        // In memory until SaveFilmShots.
+        void SetFilmShot(std::size_t a_shot, const FilmCamera::Framing& a_framing);
+        void SaveFilmShots();
         void SetRecentPlugins(const std::vector<std::string>& a_plugins);
         void SetLastPage(std::string a_page);
         void SetLastPlugin(std::string a_plugin);
@@ -107,6 +113,7 @@ namespace fusiontools {
         std::atomic_uint32_t consoleCopyFields_{0};
         std::atomic_bool autoGodMode_{false};
         std::atomic_bool characterPreview_{false};
+        std::atomic_bool filmCameraEnabled_{false};
         std::atomic_bool enhancedConsole_{true};
         std::atomic_bool consoleSelectionHighlight_{true};
         std::atomic_bool consoleHighlightOnlyWhileOpen_{false};
@@ -134,13 +141,10 @@ namespace fusiontools {
         std::atomic_bool hideCutEquipmentRecords_{false};
         std::atomic_uint32_t spawnQuantity_{1};
         std::atomic_bool includeWeaponAmmo_{true};
-        std::atomic_uint32_t engineLabHotkey_{0x24};
-        std::atomic_uint32_t workbenchHotkey_{0x79};
-        std::atomic_uint32_t fliesToggleHotkey_{0};
-        std::atomic_uint32_t fliesReportHotkey_{0};
-        std::atomic_uint32_t fliesActorSwapHotkey_{0};
         std::atomic_bool cameraFovOverride_{false};
         std::array<std::atomic<float>, kCameraFovCount> cameraFov_{};
+        std::array<std::atomic<FilmCamera::Framing>, FilmCamera::kDefaults.size()> filmShots_{
+            FilmCamera::kDefaults[0], FilmCamera::kDefaults[1], FilmCamera::kDefaults[2]};
         mutable std::mutex textMutex_;
         std::vector<std::string> recentPlugins_;
         std::string lastPage_;

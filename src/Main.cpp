@@ -9,7 +9,9 @@
 #include "DevToolsService.h"
 #include "DevToolsSettings.h"
 #include "DialogueCameraTrace.h"
+#include "FilmCamera.h"
 #include "HotkeyHandler.h"
+#include "Hotkeys.h"
 #include "ObjectPlacement.h"
 #include "ui/DevToolsUI.h"
 #include "ui/ConsoleUI.h"
@@ -21,6 +23,7 @@
 #include "fusionframework/Translations.h"
 #include "ui/UiText.h"
 #include "fusionui/PauseMenu.h"
+#include "fusionui/fo4/MenuRefs.h"
 #include "WeaponGraphProbe.h"
 
 // <Windows.h> (via console/CommandPresets.h) defines ERROR, which breaks REX::ERROR.
@@ -33,6 +36,9 @@ namespace {
         RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
         {
             if (a_event.opening && a_event.menuName == RE::MainMenu::MENU_NAME) fusiontools::ui::SetGameLoaded(false);
+            // The camera does not update while the game is paused, and Fusion Map's live map draws with it then.
+            if (const auto* ui = RE::UI::GetSingleton(); a_event.opening && a_event.menuName != RE::Console::MENU_NAME && ui && ui->GameIsPaused())
+                fusiontools::FilmCamera::Release();
             return RE::BSEventNotifyControl::kContinue;
         }
     } titleWatch;
@@ -75,8 +81,7 @@ namespace {
                 // Open is deferred off the main thread, so IsOpen stays false until it lands; its result says it was accepted.
                 const bool opening = workbench.IsOpen() || fusionui::Open(workbench);
                 // Hide a pause menu left underneath, as MOD SETTINGS does: the window brings its own cursor and pause.
-                auto* ui = RE::UI::GetSingleton();
-                if (opening && ui && ui->GetMenuOpen<RE::PauseMenu>())
+                if (opening && fusionui::fo4::menurefs::IsOpen<RE::PauseMenu>())
                     if (auto* queue = RE::UIMessageQueue::GetSingleton())
                         queue->AddMessage(RE::PauseMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
             }});
@@ -149,6 +154,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
     if (!missingDlls.empty()) {
         return true;
     }
+    fusiontools::DevToolsSettings::MoveHotkeys();
     fusiontools::i18n::textSource = [](std::string_view english) { return fusionframework::translations::Text(english); };
     if (!messaging || !messaging->RegisterListener(MessageHandler)) {
         REX::ERROR("FusionTools failed to register the F4SE message listener");
@@ -165,7 +171,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
 // B21_F4FX calls this when its End key belongs to DevTools' Engine Lab.
 extern "C" __declspec(dllexport) void FusionTools_ToggleEngineLab()
 {
-    if (!missingDlls.empty() || fusiontools::DevToolsSettings::Get().EngineLabHotkey() != VK_END) return;
+    if (!missingDlls.empty() || fusiontools::hotkeys::Current(fusiontools::hotkeys::kEngineLab).first != VK_END) return;
     auto& workbench = fusiontools::ui::DevToolsUI::Get();
     if (workbench.IsOpen()) workbench.Close();
     else workbench.OpenAt(fusiontools::ui::Page::Streaming);

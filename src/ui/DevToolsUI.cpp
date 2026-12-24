@@ -16,6 +16,8 @@
 #include "ui/QuickSettings.h"
 #include "ui/ConsoleUI.h"
 #include "CharacterView.h"
+#include "Hotkeys.h"
+#include "client/InputMap.h"
 
 #include <imgui_internal.h>
 
@@ -42,21 +44,22 @@ namespace fusiontools::ui {
             if (std::fabs(target - width) < 0.5F) width = target;
         }
 
-        ImGuiKey KeyFromVirtualKey(std::uint32_t vk) {
-            if (vk >= 0x70 && vk <= 0x7B) return static_cast<ImGuiKey>(ImGuiKey_F1 + static_cast<int>(vk - 0x70));
-            if (vk >= 0x30 && vk <= 0x39) return static_cast<ImGuiKey>(ImGuiKey_0 + static_cast<int>(vk - 0x30));
-            if (vk >= 0x41 && vk <= 0x5A) return static_cast<ImGuiKey>(ImGuiKey_A + static_cast<int>(vk - 0x41));
-            switch (vk) {
-            case 0x24: return ImGuiKey_Home;
-            case 0x23: return ImGuiKey_End;
-            case 0x2D: return ImGuiKey_Insert;
-            case 0x2E: return ImGuiKey_Delete;
-            case 0x21: return ImGuiKey_PageUp;
-            case 0x22: return ImGuiKey_PageDown;
-            case 0xC0: return ImGuiKey_GraveAccent;
-            default: return ImGuiKey_None;
-            }
+        // None for a controller button: it has its own use in this window, and B or Back closes.
+        ImGuiKey CloseKey(const hotkeys::Hotkey& hotkey) {
+            const int key = hotkeys::Current(hotkey).first;
+            if (key >= 256) return key < 256 + ImGuiMouseButton_COUNT ? static_cast<ImGuiKey>(ImGuiKey_MouseLeft + key - 256) : ImGuiKey_None;
+            return fusionui::client::KeyFromVk(static_cast<std::uint32_t>(key));
         }
+
+        bool ClosePressed(const hotkeys::Hotkey& hotkey, bool typing) {
+            const auto [key, modifiers] = hotkeys::Current(hotkey);
+            const auto named = CloseKey(hotkey);
+            if (named == ImGuiKey_None || (typing && !hotkeys::WorksWhileTyping(key))) return false;
+            return ImGui::IsKeyChordPressed(named | (modifiers & 1 ? ImGuiMod_Shift : 0) | (modifiers & 2 ? ImGuiMod_Ctrl : 0) |
+                                            (modifiers & 4 ? ImGuiMod_Alt : 0));
+        }
+
+        bool HotPressed(const hotkeys::Hotkey& hotkey) { return fusionui::keys::HotkeyPressed(hotkeys::kProvider, hotkey.id); }
 
         bool PopupOpen() { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
     }
@@ -86,11 +89,6 @@ namespace fusiontools::ui {
     }
 
     bool DevToolsUI::IsOpen() const { return fusionui::IsOpen(*this) || fusionui::IsOpen(SharedSettingsClient()); }
-
-    void DevToolsUI::SetCloseKeys(std::uint32_t workbench, std::uint32_t engineLab) {
-        workbenchKey_ = workbench;
-        engineLabKey_ = engineLab;
-    }
 
     void DevToolsUI::OnContextCreated(const fusionui::FrameContext&) {
         theme::LoadFonts(fusionui::AssetDir() / "fonts");
@@ -250,27 +248,33 @@ namespace fusiontools::ui {
 
         // The hotkey press that opened the UI reaches its first frames too, so close keys only count
         // once every one of them has been seen up since this open.
-        const std::array closeKeys{KeyFromVirtualKey(workbenchKey_), KeyFromVirtualKey(engineLabKey_), ImGuiKey_Escape,
-                                   ImGuiKey_GamepadFaceRight, ImGuiKey_GamepadBack};
+        const std::array closeKeys{CloseKey(hotkeys::kWorkbench), CloseKey(hotkeys::kEngineLab), ImGuiKey_Escape,
+                                   ImGuiKey_GamepadFaceRight};
         const bool armed = closeArmed_;
-        if (std::ranges::none_of(closeKeys, [](ImGuiKey key) { return key != ImGuiKey_None && ImGui::IsKeyDown(key); }))
+        if (std::ranges::none_of(closeKeys, [](ImGuiKey key) { return key != ImGuiKey_None && ImGui::IsKeyDown(key); }) &&
+            !fusionui::keys::HotkeyDown(hotkeys::kProvider, hotkeys::kWorkbenchPad.id))
             closeArmed_ = true;
-        if (armed && (pressed(KeyFromVirtualKey(workbenchKey_)) || (!typing && pressed(KeyFromVirtualKey(engineLabKey_))))) {
+        if (armed && (ClosePressed(hotkeys::kWorkbench, typing) || ClosePressed(hotkeys::kEngineLab, typing))) {
             s.closeRequested = true;
             return;
         }
-        if (armed && !PopupOpen() && !typing && (pressed(ImGuiKey_GamepadBack) ||
+        if (armed && !PopupOpen() && !typing && (HotPressed(hotkeys::kWorkbenchPad) ||
             (!sharedSettings && (pressed(ImGuiKey_Escape) || pressed(ImGuiKey_GamepadFaceRight))))) {
             s.closeRequested = true;
             return;
         }
-        if (io.KeyCtrl && pressed(ImGuiKey_P)) s.focusPluginFilter = true;
-        if (pressed(ImGuiKey_GamepadR3) && Info(s.page).pluginScoped) ToggleRail();
+        // A plain letter is text while a field has focus; a Ctrl chord or a pad button never is.
+        const auto shortcut = [&](const hotkeys::Hotkey& hotkey) {
+            const auto [key, modifiers] = hotkeys::Current(hotkey);
+            return (!typing || key >= 266 || (modifiers & 2)) && HotPressed(hotkey);
+        };
+        if (shortcut(hotkeys::kFocusPlugins)) s.focusPluginFilter = true;
+        if ((shortcut(hotkeys::kPluginRail) || shortcut(hotkeys::kPluginRailPad)) && Info(s.page).pluginScoped) ToggleRail();
         if (s.focusPluginFilter && railCollapsed_) ToggleRail();
-        if (io.KeyCtrl && pressed(ImGuiKey_F)) s.focusSearch = true;
-        if (!sharedSettings && ((io.KeyCtrl && pressed(ImGuiKey_B)) || pressed(ImGuiKey_GamepadL3))) ToggleSidebar();
-        if (pressed(ImGuiKey_GamepadFaceUp)) (Info(s.page).pluginScoped ? s.focusPluginFilter : s.focusSearch) = true;
-        if (pressed(ImGuiKey_GamepadFaceLeft)) settingsToggle_ = true;
+        if (shortcut(hotkeys::kFocusSearch)) s.focusSearch = true;
+        if (!sharedSettings && (shortcut(hotkeys::kSidebar) || shortcut(hotkeys::kSidebarPad))) ToggleSidebar();
+        if (shortcut(hotkeys::kFocusPad)) (Info(s.page).pluginScoped ? s.focusPluginFilter : s.focusSearch) = true;
+        if (shortcut(hotkeys::kQuickSettings) || shortcut(hotkeys::kQuickSettingsPad)) settingsToggle_ = true;
 
         const int step = pressed(ImGuiKey_GamepadR1) ? 1 : pressed(ImGuiKey_GamepadL1) ? -1 : 0;
         if (step != 0) {
@@ -289,9 +293,9 @@ namespace fusiontools::ui {
 
     void DevToolsUI::DrawTopBar(const fusionui::FrameContext&, bool sharedSettings) {
         auto& s = state_;
-        const auto hint = i18n::Format("Search {}   (Ctrl+F)", i18n::Text(Info(s.page).label));
+        const auto hint = hotkeys::WithKey(i18n::Format("Search {}", i18n::Text(Info(s.page).label)), hotkeys::kFocusSearch);
         const auto title = i18n::Text("Dev Tools");
-        const auto quickTooltip = i18n::Text("Quick settings (X)");
+        const auto quickTooltip = hotkeys::WithKey(i18n::Text("Quick settings"), hotkeys::kQuickSettingsPad);
         const auto closeTooltip = i18n::Text("Close (Esc)");
         w::QuickSettingsState quick{s.settingsOpen, settingsToggle_, settingsOpenAtClick_};
         w::TopBar bar{.glyph = icon::Code, .title = title.c_str(), .version = "v" FUSIONTOOLS_VERSION,
@@ -300,7 +304,7 @@ namespace fusiontools::ui {
             .quickTooltip = quickTooltip.c_str(), .quickWidth = 620};
         if (!sharedSettings) {
             bar.leading = [this] {
-                const auto tip = sidebarCollapsed_ ? i18n::Text("Expand sidebar (Ctrl+B)") : i18n::Text("Collapse sidebar (Ctrl+B)");
+                const auto tip = hotkeys::WithKey(sidebarCollapsed_ ? i18n::Text("Expand sidebar") : i18n::Text("Collapse sidebar"), hotkeys::kSidebar);
                 if (w::Icon("sidebarToggle", icon::Bars, tip.c_str())) ToggleSidebar();
             };
             bar.launcherSelf = this;
@@ -463,7 +467,7 @@ namespace fusiontools::ui {
             for (const auto& plugin : list)
                 if (w::Str(plugin, "name") == s.plugin) index = w::Str(plugin, "index");
             const auto scope = s.allPlugins ? i18n::Text("All plugins") : s.plugin.empty() ? i18n::Text("No plugin") : s.plugin;
-            const auto tip = i18n::Format("{}  —  expand plugins (Ctrl+P)", scope);
+            const auto tip = hotkeys::WithKey(i18n::Format("{}  —  expand plugins", scope), hotkeys::kFocusPlugins);
             ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::GetFrameHeight()) / 2);
             if (w::Icon("railExpand", icon::Plugin, tip.c_str(), true)) ToggleRail();
             const auto badge = s.allPlugins ? std::string("*") : index;
@@ -510,7 +514,7 @@ namespace fusiontools::ui {
             const auto pos = ImGui::GetCursorScreenPos();
             ImGui::SetNextItemWidth(-1);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {theme::Px(28), ImGui::GetStyle().FramePadding.y});
-            const bool submitted = ImGui::InputTextWithHint("##pluginFilter", i18n::Text("Filter plugins  (Ctrl+P)").c_str(), s.pluginFilter, sizeof(s.pluginFilter),
+            const bool submitted = ImGui::InputTextWithHint("##pluginFilter", hotkeys::WithKey(i18n::Text("Filter plugins"), hotkeys::kFocusPlugins).c_str(), s.pluginFilter, sizeof(s.pluginFilter),
                                                             ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::PopStyleVar();
             ImGui::GetWindowDrawList()->AddText({pos.x + theme::Px(9), pos.y + ImGui::GetStyle().FramePadding.y}, skinned ? p.dim : theme::Faint, icon::Plugin);
@@ -660,7 +664,7 @@ namespace fusiontools::ui {
         }
     }
 
-    void DevToolsUI::DrawStatusBar(const fusionui::FrameContext& frame) {
+    void DevToolsUI::DrawStatusBar() {
         const auto settingsSnapshot = Model::Get().Get(Channel::Settings);
         const auto& settings = Or(settingsSnapshot);
         const auto result = Model::Get().LastResult();
@@ -690,7 +694,7 @@ namespace fusiontools::ui {
         }
 
         float right = origin.x + size.x - theme::Px(18);
-        if (frame.device == fusionui::Device::Gamepad) {
+        if (fusionui::kit::ActiveDevice() == FUSIONUI_DEVICE_GAMEPAD) {
             const auto pagePrompt = i18n::Text("Page"), pluginPrompt = i18n::Text("Plugin"), filterPrompt = i18n::Text("Filter"),
                        settingsPrompt = i18n::Text("Settings"), closePrompt = i18n::Text("Close");
             const std::array prompts{fusionui::kit::Prompt{FUSIONUI_PAD_LB, "", pagePrompt.c_str()}, fusionui::kit::Prompt{FUSIONUI_PAD_LT, "", pluginPrompt.c_str()},
@@ -710,7 +714,8 @@ namespace fusiontools::ui {
         };
         indicator(i18n::Text("Collision"), w::Bool(settings, "playerCollision", true));
         indicator(i18n::Text("God"), w::Bool(settings, "godMode"));
-        const auto hint = i18n::Text("Esc close  ·  Ctrl+F search  ·  Ctrl+P plugins");
+        const auto hint = hotkeys::WithKey(i18n::Text("Esc close  ·  search"), hotkeys::kFocusSearch) + "  ·  " +
+            hotkeys::WithKey(i18n::Text("plugins"), hotkeys::kFocusPlugins);
         const float width = fonts.body->CalcTextSizeA(theme::Px(13), FLT_MAX, 0, hint.c_str()).x;
         list->AddText(fonts.body, theme::Px(13), {right - width, y + theme::Px(1)}, faint, hint.c_str());
     }
@@ -833,7 +838,7 @@ namespace fusiontools::ui {
 
             ImGui::SetCursorScreenPos({origin.x, bodyY1});
             ImGui::BeginChild("##status", {size.x, sk::S(sk::kStatusH)}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-            DrawStatusBar(frame);
+            DrawStatusBar();
             ImGui::EndChild();
             }
             if (!sk::Active()) {
@@ -841,7 +846,7 @@ namespace fusiontools::ui {
                 list->AddLine({origin.x, statusTop}, {origin.x + size.x, statusTop}, theme::Border);
                 ImGui::SetCursorScreenPos({origin.x, statusTop});
                 ImGui::BeginChild("##status", {0, theme::Px(kStatusHeight)}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-                DrawStatusBar(frame);
+                DrawStatusBar();
                 ImGui::EndChild();
             }
         }

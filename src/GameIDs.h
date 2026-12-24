@@ -20,7 +20,9 @@ namespace fusiontools::ids {
     namespace TES {
         // ToggleCollision flips CollisionDisabled (1 = off) and the world's own flag; `tcl` with no reference calls it.
         inline constexpr REL::VariantID ToggleCollision{ 551325, 2192101 };
-        inline constexpr REL::VariantID CollisionDisabled{ 1206662, 4796317 };
+        inline constexpr REL::VariantID CollisionDisabled{ 1206662, 2689031, 4796317 };
+        // bool TES::GetLandHeight(TES*, const NiPoint3*, float*): terrain (LAND) only.
+        inline constexpr REL::VariantID GetLandHeight{ 58595, 2192072 };
     }
 
     // CameraUpdateHook (camera FOV, dialogue camera trace); see re/dialogue_camera.md.
@@ -34,8 +36,8 @@ namespace fusiontools::ids {
     namespace DialogueCameraState {
         // File statics of DialogueCameraState.cpp.
         inline constexpr REL::VariantID PlayerForceResponseDelayTimer{ 546747, 2663480 };
-        inline constexpr REL::VariantID SkipShortLineCameraTime{ 430957, 4800990 };
-        inline constexpr REL::VariantID CurrentResponse{ 268134, 4801007 };
+        inline constexpr REL::VariantID SkipShortLineCameraTime{ 430957, 2693698, 4800990 };
+        inline constexpr REL::VariantID CurrentResponse{ 268134, 2693715, 4801007 };
     }
     namespace AIProcess {
         inline constexpr REL::VariantID GetFaceAnimationData{ 557396, 2232299 };
@@ -50,12 +52,6 @@ namespace fusiontools::ids {
         inline constexpr REL::ID ContourKeyAE{ 2214291 };
     }
 
-    namespace MemoryManager {
-        // Size(const void*): the usable size of an engine heap block. AE inlines it into Reallocate; this AE id
-        // is the copy bhkThreadMemorySource::getAllocatedSize tail-calls.
-        inline constexpr REL::VariantID Size{ 1453698, 2267858 };
-    }
-
     // A call site or other address with no Address Library id of its own: the enclosing function's
     // { OG, AE } ids plus the offset into it on each runtime. An id of 0 means the runtime has no such site.
     struct RuntimeRva {
@@ -68,18 +64,12 @@ namespace fusiontools::ids {
         }
     };
 
-    // A probe id missing from the runtime's Address Library is fatal, so the probes skip NG and AE before 1.11.221;
+    // A probe id missing from the runtime's Address Library is fatal, so the probes skip AE before 1.11.221;
     // each hook site's byte gate still refuses a function whose layout moved.
     [[nodiscard]] inline bool CallSitesMeasured()
     {
         const auto runtime = REX::FModule::GetExecutingModule().GetFileVersion();
-        return runtime == F4SE::RUNTIME_1_10_163 || runtime >= F4SE::RUNTIME_1_11_221;
-    }
-
-    [[nodiscard]] inline std::size_t AllocatedSize(const void* a_block)
-    {
-        static REL::Relocation<std::size_t (*)(RE::MemoryManager*, const void*)> func{ MemoryManager::Size };
-        return func(&RE::MemoryManager::GetSingleton(), a_block);
+        return runtime == F4SE::RUNTIME_1_10_163 || runtime == F4SE::RUNTIME_1_10_984 || runtime >= F4SE::RUNTIME_1_11_221;
     }
 
     [[nodiscard]] inline bool IsPathing(RE::Actor* a_actor)

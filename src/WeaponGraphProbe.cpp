@@ -553,7 +553,7 @@ namespace fusiontools {
         }
 
         if (!ids::CallSitesMeasured()) {
-            REX::INFO("WeaponGraph probe disabled on runtime {}; call-site hooks need OG 1.10.163 or AE 1.11.221+",
+            REX::INFO("WeaponGraph probe disabled on runtime {}; call-site hooks need OG 1.10.163, NG 1.10.984 or AE 1.11.221+",
                 REX::FModule::GetExecutingModule().GetFileVersion().string());
             return;
         }

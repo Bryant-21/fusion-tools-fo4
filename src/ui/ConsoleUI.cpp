@@ -1,4 +1,5 @@
 #include "ui/ConsoleUI.h"
+#include "Hotkeys.h"
 #include "ui/Post.h"
 #include "ui/UiText.h"
 #include "ui/Theme.h"
@@ -199,7 +200,7 @@ namespace fusiontools::ui {
         const bool escapeAllowed = !popupOpen && !popupWasOpen_;
         popupWasOpen_ = popupOpen;
         if (filterActive_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { filter_[0] = '\0'; filterOpen_ = false; focusInput_ = true; closeArmed_ = false; }
-        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) { filterOpen_ = true; focusFilter_ = true; }
+        if (fusionui::keys::HotkeyPressed(hotkeys::kProvider, hotkeys::kConsoleFilter.id)) { filterOpen_ = true; focusFilter_ = true; }
         if (!ImGui::IsKeyDown(ImGuiKey_GraveAccent) && !ImGui::IsKeyDown(ImGuiKey_Escape)) closeArmed_ = true;
         if (!closeRequested_ && closeArmed_ && (ImGui::IsKeyPressed(ImGuiKey_GraveAccent, false) ||
                 (escapeAllowed && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
@@ -276,7 +277,7 @@ namespace fusiontools::ui {
                     };
                     copyLink("REF", SelectionField(reference, "formID"));
                     copyLink("BASE", SelectionField(base, "formID"));
-                    ImGui::TextDisabled("%s  %s", SelectionField(base, "editorID").c_str(), SelectionField(base, "plugin").c_str());
+                    ImGui::TextDisabled("%s  %s", SelectionField(base, "editorID").c_str(), PluginLabel(base, SelectionField(base, "plugin")).c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", SelectionMetadataRow(selection, "reference").c_str(),
                         SelectionMetadataRow(selection, "base").c_str());
                 }
@@ -504,7 +505,7 @@ namespace fusiontools::ui {
 #ifdef FUSIONTOOLS_PREVIEW
             recordControl("copyLocation");
 #endif
-            if (w::Icon("filter", icon::Search, i18n::Text("Filter output (Ctrl+F)").c_str(), filterOpen_ || filter_[0])) {
+            if (w::Icon("filter", icon::Search, hotkeys::WithKey(i18n::Text("Filter output"), hotkeys::kConsoleFilter).c_str(), filterOpen_ || filter_[0])) {
                 filterOpen_ = !(filterOpen_ || filter_[0]); filter_[0] = '\0'; focusFilter_ = filterOpen_; focusInput_ = !filterOpen_;
             }
             if (w::Icon("clear", icon::Trash, i18n::Text("Clear output").c_str())) Send("consoleClear");

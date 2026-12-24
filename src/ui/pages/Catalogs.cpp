@@ -106,7 +106,7 @@ namespace fusiontools::ui::pages {
                     s.questStage = static_cast<int>(haveDetails ? w::Num(details, "currentStage") : w::Num(*quest, "currentStage"));
                 }
                 DetailTitle(w::First({w::Str(*quest, "name"), w::Str(*quest, "editorID")}, i18n::Text("Unnamed quest")),
-                            std::format("{} · {}", w::Str(*quest, "editorID", i18n::Text("No EditorID")), w::Str(*quest, "plugin")));
+                            std::format("{} · {}", w::Str(*quest, "editorID", i18n::Text("No EditorID")), PluginLabel(*quest)));
                 w::Badge(i18n::Format("Stage {}", stage), w::Tone::Accent);
                 ImGui::SameLine();
                 w::Badge(running ? i18n::Text("Running") : starting ? i18n::Text("Starting") : i18n::Text("Stopped"), running ? w::Tone::Ok : w::Tone::Warn);
@@ -121,6 +121,7 @@ namespace fusiontools::ui::pages {
                 if (w::BeginProperties("##questProps")) {
                     w::Property("FormID", w::Hex(formID), true);
                     w::Property(i18n::Text("Mod"), w::Str(*quest, "plugin"));
+                    OverrideProperty(*quest);
                     w::Property(i18n::Text("Priority"), w::Str(*quest, "priority"));
                     w::Property(i18n::Text("Quest type"), w::Str(*quest, "questType"));
                     w::Property(i18n::Text("Story event"), eventScoped ? w::Hex(w::Str(details, "eventIDHex")) : i18n::Text("None"));
@@ -271,7 +272,7 @@ namespace fusiontools::ui::pages {
             } else {
                 const auto formID = w::Str(*creature, "formID");
                 DetailTitle(w::First({w::Str(*creature, "name"), w::Str(*creature, "editorID")}, i18n::Text("Unnamed actor")),
-                            std::format("{} · {}", w::Str(*creature, "editorID", i18n::Text("No EditorID")), w::Str(*creature, "plugin")));
+                            std::format("{} · {}", w::Str(*creature, "editorID", i18n::Text("No EditorID")), PluginLabel(*creature)));
                 w::Badge(w::Str(*creature, "race", i18n::Text("Unknown race")), w::Tone::Accent);
                 if (w::Bool(*creature, "unique")) {
                     ImGui::SameLine();
@@ -284,6 +285,7 @@ namespace fusiontools::ui::pages {
                 if (w::BeginProperties("##creatureProps")) {
                     w::Property("FormID", w::Hex(formID), true);
                     w::Property(i18n::Text("Mod"), w::Str(*creature, "plugin"));
+                    OverrideProperty(*creature);
                     w::Property(i18n::Text("Race"), w::Str(*creature, "race"));
                     w::Property(i18n::Text("Race FormID"), w::Hex(w::Str(*creature, "raceFormID")), true);
                     w::Property(i18n::Text("Base level"), w::Str(*creature, "level"));
@@ -369,6 +371,7 @@ namespace fusiontools::ui::pages {
                     if (w::BeginProperties("##itemProps")) {
                         w::Property("FormID", w::Hex(formID), true);
                         w::Property(i18n::Text("Mod"), w::Str(*item, "plugin"));
+                        OverrideProperty(*item);
                         w::Property(statLabel, w::Str(*item, statKey));
                         w::Property(i18n::Text("Weight"), w::Str(*item, "weight"));
                         w::Property(i18n::Text("Value"), w::Str(*item, "value"));
@@ -474,7 +477,7 @@ namespace fusiontools::ui::pages {
             } else {
                 const auto formID = w::Str(*ref, "formID");
                 DetailTitle(w::First({w::Str(*ref, "name"), w::Str(*ref, "editorID")}, i18n::Text("Unnamed")),
-                            std::format("{} · {}", w::Str(*ref, "editorID", i18n::Text("No EditorID")), w::Str(*ref, "plugin")));
+                            std::format("{} · {}", w::Str(*ref, "editorID", i18n::Text("No EditorID")), PluginLabel(*ref)));
                 w::Badge(w::Str(*ref, "category"), w::Tone::Accent);
                 if (w::Bool(*ref, "disabled")) {
                     ImGui::SameLine();
@@ -486,6 +489,7 @@ namespace fusiontools::ui::pages {
                     w::Property(i18n::Text("Base type"), w::Str(*ref, "type"));
                     w::Property(i18n::Text("Location"), w::Str(*ref, "location"));
                     w::Property(i18n::Text("Mod"), w::Str(*ref, "plugin"));
+                    OverrideProperty(*ref);
                     w::EndProperties();
                 }
                 ImGui::Dummy({0, theme::Px(4)});
@@ -537,9 +541,10 @@ namespace fusiontools::ui::pages {
             } else {
                 const auto formID = w::Str(details, "formID");
                 const bool detailNpcs = w::Str(details, "kind") == "Leveled NPC";
-                DetailTitle(w::Str(details, "editorID", i18n::Text("No EditorID")), std::format("{} · {}", w::Str(details, "kind"), w::Str(details, "plugin")));
+                DetailTitle(w::Str(details, "editorID", i18n::Text("No EditorID")), std::format("{} · {}", w::Str(details, "kind"), PluginLabel(details)));
                 if (w::BeginProperties("##leveledProps")) {
                     w::Property("FormID", w::Hex(formID), true);
+                    OverrideProperty(details);
                     w::Property(i18n::Text("Chance none"), std::format("{}%", w::Str(details, "chanceNone", "0")));
                     if (const auto global = w::Str(details, "chanceGlobal"); !global.empty()) w::Property(i18n::Text("Chance global"), global);
                     w::Property(i18n::Text("Flags"), w::Str(details, "flags", i18n::Text("None")));
@@ -580,7 +585,7 @@ namespace fusiontools::ui::pages {
                         }
                         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                             w::Tooltip(std::format("{} · {} · {}{}", w::Str(entry, "editorID", i18n::Text("No EditorID")), w::Hex(w::Str(entry, "formID")),
-                                                   w::Str(entry, "plugin"),
+                                                   PluginLabel(entry),
                                                    w::Str(entry, "chanceNone", "0") == "0" ? "" : i18n::Format(" · {}% none", w::Str(entry, "chanceNone")))
                                            .c_str());
                         ImGui::TableNextColumn();
@@ -624,10 +629,11 @@ namespace fusiontools::ui::pages {
                 w::EmptyState(i18n::Text("Loading note content…"));
             } else {
                 DetailTitle(w::First({w::Str(note, "name"), w::Str(note, "editorID")}, i18n::Text("Unnamed note")),
-                            std::format("{} · {}", w::Str(note, "editorID", i18n::Text("No EditorID")), w::Str(note, "plugin", i18n::Text("Unknown plugin"))));
+                            std::format("{} · {}", w::Str(note, "editorID", i18n::Text("No EditorID")), PluginLabel(note, i18n::Text("Unknown plugin"))));
                 const auto& linked = w::Obj(note, "linked");
                 if (w::BeginProperties("##noteProps")) {
                     w::Property("FormID", w::Hex(w::Str(note, "formID")), true);
+                    OverrideProperty(note);
                     w::Property(i18n::Text("Record"), w::Str(note, "type"));
                     w::Property(i18n::Text("Content type"), w::Str(note, "kind", i18n::Text("Unknown")));
                     if (note.contains("program")) w::Property(i18n::Text("Program"), w::Str(note, "program"));
@@ -715,7 +721,7 @@ namespace fusiontools::ui::pages {
         std::vector<w::Column> columns{
             w::Column{"Name", "name"}, w::Column{"EditorID", "editorID", 0, true}, w::Column{"Type", "type", 70, true},
         };
-        if (s.allPlugins) columns.push_back(w::Column{"Plugin", "plugin"});
+        if (s.allPlugins) columns.push_back(PluginColumn());
         columns.push_back(w::Column{"FormID", "formID", 92, true});
         const auto place = [](const nlohmann::json& row) { Post("beginObjectPlacement", {{"formID", w::Str(row, "formID")}}); };
         ImGui::PushID(static_cast<int>(columns.size()));
@@ -808,7 +814,7 @@ namespace fusiontools::ui::pages {
                                    if (category == kinds[i]) return i18n::Text(labels[i]);
                                return category;
                            }});
-        if (showPlugin) columns.push_back(w::Column{"Plugin", "plugin"});
+        if (showPlugin) columns.push_back(PluginColumn());
         columns.push_back(w::Column{"FormID", "formID", 92, true});
         // Each column set gets its own table id; ImGui keeps stale widths when the count changes under one id.
         ImGui::PushID(static_cast<int>(columns.size()));
@@ -904,7 +910,7 @@ namespace fusiontools::ui::pages {
             if (const auto* selected = Selected(rows, table.selected)) {
                 const auto formID = w::Str(*selected, "formID");
                 w::Muted(std::format("{} · {}", w::First({w::Str(*selected, "editorID"), w::Str(*selected, "name")}, i18n::Text("Unnamed weather")),
-                                     w::Str(*selected, "plugin")));
+                                     PluginLabel(*selected)));
                 w::Badge(w::Str(*selected, "category"), w::Tone::Accent);
                 if (w::Bool(*selected, "current")) {
                     ImGui::SameLine();
@@ -963,7 +969,7 @@ namespace fusiontools::ui::pages {
                     s.actorValueInput = w::Num(*value, "baseValue");
                 }
                 DetailTitle(w::First({w::Str(*value, "editorID"), w::Str(*value, "name")}, i18n::Text("Unnamed actor value")),
-                            std::format("{} · {}", w::Str(*value, "name", i18n::Text("No display name")), w::Str(*value, "plugin")));
+                            std::format("{} · {}", w::Str(*value, "name", i18n::Text("No display name")), PluginLabel(*value)));
                 w::Badge(w::Str(*value, "type"), w::Tone::Accent);
                 if (w::Bool(*value, "derived")) {
                     ImGui::SameLine();
@@ -979,6 +985,7 @@ namespace fusiontools::ui::pages {
                 }
                 if (w::BeginProperties("##avProps")) {
                     w::Property("FormID", w::Hex(formID), true);
+                    OverrideProperty(*value);
                     w::Property(i18n::Text("Base value"), w::Number(w::Num(*value, "baseValue", NAN)), true);
                     w::Property(i18n::Text("Permanent value"), w::Number(w::Num(*value, "permanentValue", NAN)), true);
                     w::Property(i18n::Text("Current value"), w::Number(w::Num(*value, "currentValue", NAN)), true);

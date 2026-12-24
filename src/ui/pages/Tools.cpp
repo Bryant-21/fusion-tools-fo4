@@ -4,6 +4,7 @@
 #include "ui/Requests.h"
 #include "ui/ConsoleSelection.h"
 #include "ui/UiText.h"
+#include "Hotkeys.h"
 
 #include <algorithm>
 #include <array>
@@ -59,7 +60,7 @@ namespace fusiontools::ui::pages {
                 const auto id = w::Str(form, "formID");
                 if (!id.empty() && w::Button(id.c_str())) CopyFormID(id);
                 if (!id.empty()) ImGui::SameLine();
-                w::Muted(w::Str(form, "plugin"));
+                w::Muted(PluginLabel(form));
                 if (expanded && hasDetails) {
                     ItemFlags(form);
                     for (const auto& mod : mods)
@@ -121,7 +122,7 @@ namespace fusiontools::ui::pages {
         const auto& reference = w::Obj(report, "reference");
         const auto& base = w::Obj(report, "base");
         w::Muted(std::format("{} — {} · {}", w::First({w::Str(reference, "name"), w::Str(reference, "editorID")}, i18n::Text("Unnamed reference")),
-                             w::Str(reference, "type", i18n::Text("Reference")), w::Str(reference, "plugin", i18n::Text("Dynamic"))));
+                             w::Str(reference, "type", i18n::Text("Reference")), PluginLabel(reference, i18n::Text("Dynamic"))));
         for (const auto& [label, action] : {std::pair{"Move target to player", "moveToPlayer"},
                                            {"Move player to target", "movePlayerToTarget"},
                                            {"Enable", "enable"}}) {
@@ -187,9 +188,10 @@ namespace fusiontools::ui::pages {
             if (!w::Matches(*report, query)) continue;
             const auto& reference = w::Obj(*report, "reference");
             const auto& base = w::Obj(*report, "base");
+            const auto& record = w::Str(base, "plugin").empty() ? reference : base;
             rows.push_back({{"key", SelectionKey(*report)}, {"capturedAt", w::Str(*report, "capturedAt")},
                             {"name", w::First({w::Str(reference, "name"), w::Str(reference, "editorID"), w::Str(w::Obj(*report, "geometry"), "name")}, w::Str(*report, "hitKind", i18n::Text("Unnamed reference")))},
-                            {"plugin", w::First({w::Str(base, "plugin"), w::Str(reference, "plugin")})}, {"formID", CapturedFormID(*report)}});
+                            {"plugin", w::Str(record, "plugin")}, {"lastOverride", WinningOverride(record)}, {"formID", CapturedFormID(*report)}});
         }
         std::stable_sort(rows.begin(), rows.end(), [&](const nlohmann::json& a, const nlohmann::json& b) {
             const auto left = w::Str(a, table.sortKey), right = w::Str(b, table.sortKey);
@@ -213,7 +215,7 @@ namespace fusiontools::ui::pages {
                 const std::array columns{
                     w::Column{"Captured", "capturedAt", 90, true},
                     w::Column{"Name", "name"},
-                    w::Column{"Plugin", "plugin"},
+                    PluginColumn(),
                     w::Column{"Base FormID", "formID", 100, true},
                 };
                 w::Table("##selection", columns, rows, table, "key", 36, [](const nlohmann::json& row, int) {
@@ -244,7 +246,7 @@ namespace fusiontools::ui::pages {
                 w::Title(w::First({w::Str(reference, "name"), w::Str(reference, "editorID"), w::Str(w::Obj(report, "geometry"), "name")}, i18n::Text("Console click")));
                 if (report.contains("note")) w::Wrapped(w::Str(report, "note"));
                 if (report.contains("error")) w::Wrapped(w::Str(report, "error"));
-                w::Muted(i18n::Format("Captured {} · {}", w::Str(report, "capturedAt"), w::Str(reference, "plugin")));
+                w::Muted(i18n::Format("Captured {} · {}", w::Str(report, "capturedAt"), PluginLabel(reference)));
                 const bool has3D = w::Bool(havok, "has3D");
                 w::Badge(has3D ? i18n::Text("3D loaded") : i18n::Text("No live 3D"), has3D ? w::Tone::Ok : w::Tone::Warn);
                 ImGui::SameLine();
@@ -256,8 +258,10 @@ namespace fusiontools::ui::pages {
                 if (w::BeginProperties("##selProps")) {
                     w::Property(i18n::Text("Reference FormID"), w::Hex(w::Str(reference, "formID")), true);
                     w::Property(i18n::Text("Reference EditorID"), w::Str(reference, "editorID"), true);
+                    OverrideProperty(reference);
                     w::Property(i18n::Text("Base FormID"), w::Hex(w::Str(base, "formID")), true);
                     w::Property(i18n::Text("Base EditorID"), w::Str(base, "editorID"), true);
+                    OverrideProperty(base);
                     w::Property(i18n::Text("Root node"), w::Str(havok, "rootNode"), true);
                     w::Property(i18n::Text("Scene objects"), w::Str(havok, "sceneObjects", "0"));
                     w::Property(i18n::Text("Geometries"), w::Str(havok, "geometries", "0"));
@@ -338,16 +342,18 @@ namespace fusiontools::ui::pages {
             if (!w::Matches(candidate, query)) continue;
             const auto& reference = w::Obj(candidate, "reference");
             const auto& base = w::Obj(candidate, "base");
+            const auto& record = w::Str(base, "plugin").empty() ? reference : base;
             candidates.push_back({{"reason", w::Str(candidate, "reason")},
                                   {"name", w::First({w::Str(reference, "name"), w::Str(reference, "editorID"), w::Str(base, "name"), w::Str(base, "editorID")},
                                                     i18n::Text("Unnamed reference"))},
-                                  {"plugin", w::First({w::Str(base, "plugin"), w::Str(reference, "plugin")})},
+                                  {"plugin", w::Str(record, "plugin")},
+                                  {"lastOverride", WinningOverride(record)},
                                   {"model", w::Str(candidate, "model")},
                                   {"formID", w::Str(reference, "formID")}});
         }
         w::Heading(i18n::Text("Unattached 3D candidates"), static_cast<int>(candidates.size()));
         const std::array candidateColumns{
-            w::Column{"Reason", "reason", 200}, w::Column{"Name", "name"}, w::Column{"Plugin", "plugin"}, w::Column{"Model", "model", 0, true},
+            w::Column{"Reason", "reason", 200}, w::Column{"Name", "name"}, PluginColumn(), w::Column{"Model", "model", 0, true},
         };
         w::Table("##candidates", candidateColumns, candidates, Table(s, "candidates"), "formID", 36,
                  [](const nlohmann::json& row, int) {
@@ -465,6 +471,40 @@ namespace fusiontools::ui::pages {
         }
         ImGui::Dummy({0, theme::Px(4)});
         if (w::Button(i18n::Text("Reset to vanilla").c_str())) Post("setCameraFov", {{"reset", true}});
+        ImGui::Dummy({0, theme::Px(10)});
+        w::Title(i18n::Text("Film camera"));
+        w::Muted(i18n::Text("Films you, your mount or your vehicle in third person. You still move and aim the way you face."));
+        static const nlohmann::json none = nlohmann::json::object();
+        const auto film = fov.is_object() && fov.contains("film") ? fov["film"] : none;
+        const bool filming = w::Bool(film, "enabled");
+        if (w::Switch(i18n::Text("Enabled").c_str(), filming)) Post("setFilmCameraEnabled", {{"enabled", !filming}});
+        const int shot = static_cast<int>(w::Num(film, "shot", -1));
+        if (filming) {
+            w::Muted(i18n::Format("Cut between the shots with {}. Frame the current one with {}.",
+                hotkeys::Names({hotkeys::kFilmShots[0], hotkeys::kFilmShots[1], hotkeys::kFilmShots[2]}),
+                hotkeys::Names({hotkeys::kFilmLeft, hotkeys::kFilmRight, hotkeys::kFilmUp, hotkeys::kFilmDown, hotkeys::kFilmCloser, hotkeys::kFilmFarther})));
+            constexpr std::array shots{"Off", "Front", "Behind", "Side"};
+            if (const int clicked = w::Segmented("##filmShot", shots, shot + 1); clicked >= 0 && clicked != shot + 1) Post("setFilmCamera", {{"shot", clicked - 1}});
+        }
+        if (shot >= 0) {
+            const auto slider = [&](const char* label, const char* key, float low, float high, const char* format) {
+                ImGui::TextUnformatted(i18n::Text(label).c_str());
+                const auto found = dragging.find(key);
+                float value = found != dragging.end() ? found->second : static_cast<float>(w::Num(film, key));
+                ImGui::PushID(key);
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::SliderFloat("##film", &value, low, high, format)) dragging[key] = value;
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    Post("setFilmCamera", {{key, value}});
+                    dragging.erase(key);
+                }
+                ImGui::PopID();
+            };
+            slider("Around you (0 behind, 90 right, 180 front)", "angle", -180.0F, 180.0F, "%.0f");
+            slider("Height", "height", -60.0F, 85.0F, "%.0f");
+            slider("Distance", "distance", 0.25F, 8.0F, "%.2f");
+            if (w::Button(i18n::Text("Reset this shot").c_str())) Post("setFilmCamera", {{"reset", true}});
+        }
         ImGui::EndChild();
         ImGui::PopStyleColor();
     }
@@ -500,7 +540,7 @@ namespace fusiontools::ui::pages {
                       [](const nlohmann::json& row) { return w::First({w::Str(row, "editorID"), w::Str(row, "key"), w::Str(row, "name")}, "—"); }},
             w::Column{"Type", "type", 90},
             w::Column{"Value", "value", 120, true, true, valueText},
-            w::Column{"Plugin", "plugin", 0, false, true, [](const nlohmann::json& row) { return w::Str(row, "plugin", i18n::Text("Engine-wide")); }},
+            w::Column{"Plugin", "plugin", 0, false, true, [](const nlohmann::json& row) { return PluginLabel(row, i18n::Text("Engine-wide")); }},
             w::Column{"FormID", "formID", 92, true},
         };
         const auto kind = s.variableKind;

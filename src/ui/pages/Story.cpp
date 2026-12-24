@@ -131,9 +131,10 @@ namespace fusiontools::ui::pages {
             } else if (const auto& item = *found->second; item.contains("type")) {
                 const auto formID = w::Str(item, "formID");
                 const auto type = w::Str(item, "type");
-                Subtitle(w::First({w::Str(item, "editorID")}, w::Hex(formID)), std::format("{} · {}", type, w::Str(item, "plugin")));
+                Subtitle(w::First({w::Str(item, "editorID")}, w::Hex(formID)), std::format("{} · {}", type, PluginLabel(item)));
                 if (w::BeginProperties("##storyNode")) {
                     w::Property("FormID", w::Hex(formID), true);
+                    OverrideProperty(item);
                     if (type == "Event") w::Property(i18n::Text("Event").c_str(), w::Str(item, "event"));
                     w::Property(i18n::Text("Flags").c_str(), w::Str(item, "flags"), true);
                     w::Property(i18n::Text("Conditions").c_str(), w::Bool(item, "hasConditions") ? i18n::Text("Yes") : i18n::Text("None"));
@@ -167,9 +168,10 @@ namespace fusiontools::ui::pages {
                 const auto formID = w::Str(item, "formID");
                 const auto node = index.questNode.find(&item);
                 Subtitle(w::First({w::Str(item, "name"), w::Str(item, "editorID")}, i18n::Text("Quest").c_str()),
-                         std::format("{} · {}", w::Str(item, "editorID"), w::Str(item, "plugin")));
+                         std::format("{} · {}", w::Str(item, "editorID"), PluginLabel(item)));
                 if (w::BeginProperties("##storyQuest")) {
                     w::Property("FormID", w::Hex(formID), true);
+                    OverrideProperty(item);
                     w::Property(i18n::Text("Status").c_str(), w::Bool(item, "running") ? i18n::Text("Running") : i18n::Text("Stopped"));
                     w::Property(i18n::Text("Stage").c_str(), w::Str(item, "stage"));
                     if (node != index.questNode.end()) w::Property(i18n::Text("Quest node").c_str(), w::Str(*node->second, "editorID"));
@@ -196,7 +198,7 @@ namespace fusiontools::ui::pages {
         const auto& source = w::Arr(data, view == 0 ? "quests" : "triggers");
         nlohmann::json rows = nlohmann::json::array();
         for (const auto& row : source)
-            if (view == 0 ? Matches(row, query, {"name", "editorID", "node", "plugin"}) : Matches(row, query, {"type", "location", "plugin"}))
+            if (view == 0 ? Matches(row, query, {"name", "editorID", "node", "plugin", "lastOverride"}) : Matches(row, query, {"type", "location", "plugin", "lastOverride"}))
                 rows.push_back(row);
         const auto key = table.sortKey;
         std::stable_sort(rows.begin(), rows.end(), [&](const nlohmann::json& a, const nlohmann::json& b) {
@@ -217,7 +219,7 @@ namespace fusiontools::ui::pages {
                     w::Column{"EditorID", "editorID", 0, true},
                     w::Column{"Quest node", "node", 0},
                     w::Column{"Status", "status", 72},
-                    w::Column{"Plugin", "plugin", 0},
+                    PluginColumn(),
                 };
                 const auto events = w::Table("##encounterQuests", columns, rows, table);
                 if (events.activated >= 0) Post("forceStartQuest", {{"formID", table.selected}});
@@ -248,9 +250,10 @@ namespace fusiontools::ui::pages {
                 const auto& quest = *selected;
                 const auto formID = w::Str(quest, "formID");
                 Subtitle(w::First({w::Str(quest, "name"), w::Str(quest, "editorID")}, i18n::Text("Encounter").c_str()),
-                         std::format("{} · {}", w::Str(quest, "editorID"), w::Str(quest, "plugin")));
+                         std::format("{} · {}", w::Str(quest, "editorID"), PluginLabel(quest)));
                 if (w::BeginProperties("##encounterQuest")) {
                     w::Property("FormID", w::Hex(formID), true);
+                    OverrideProperty(quest);
                     w::Property(i18n::Text("Quest node").c_str(), w::Str(quest, "node", i18n::Text("None").c_str()));
                     w::Property(i18n::Text("Status").c_str(), w::Str(quest, "status"));
                     w::Property(i18n::Text("Stage").c_str(), w::Str(quest, "stage"));
@@ -265,6 +268,7 @@ namespace fusiontools::ui::pages {
                 if (w::BeginProperties("##encounterTrigger")) {
                     w::Property("Ref FormID", w::Hex(formID), true);
                     w::Property(i18n::Text("Plugin").c_str(), w::Str(trigger, "plugin"));
+                    OverrideProperty(trigger);
                     if (w::Bool(trigger, "disabled")) w::Property(i18n::Text("State").c_str(), i18n::Text("Disabled").c_str());
                     w::EndProperties();
                 }

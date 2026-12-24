@@ -2,6 +2,7 @@
 #include "fusionframework/Paths.h"
 #include "DevToolsSettings.h"
 #include "GameText.h"
+#include "Hotkeys.h"
 #include "ui/ConsoleSelection.h"
 #include "console/ConsoleLayout.h"
 
@@ -22,10 +23,12 @@ namespace fusiontools {
             "ThirdPersonPowerArmorFOV",
             "ViewmodelFOV",
         };
+        constexpr auto kFilmSection = "FilmCamera";
         constexpr auto kCopyFormIDOnSpawn = "CopyFormIDOnSpawn";
         constexpr auto kConsoleCopyFields = "ConsoleCopyFields";
         constexpr auto kAutoGodMode = "AutoGodMode";
         constexpr auto kCharacterPreview = "CharacterPreview";
+        constexpr auto kFilmCamera = "FilmCamera";
         constexpr auto kEnhancedConsole = "EnhancedConsole";
         constexpr auto kConsoleSelectionHighlight = "ConsoleSelectionHighlight";
         constexpr auto kConsoleHighlightOnlyWhileOpen = "ConsoleHighlightOnlyWhileOpen";
@@ -53,11 +56,6 @@ namespace fusiontools {
         constexpr auto kHideCutEquipmentRecords = "HideCutEquipmentRecords";
         constexpr auto kSpawnQuantity = "SpawnQuantity";
         constexpr auto kIncludeWeaponAmmo = "IncludeWeaponAmmo";
-        constexpr auto kEngineLab = "EngineLab";
-        constexpr auto kWorkbench = "Workbench";
-        constexpr auto kFliesToggle = "FliesToggle";
-        constexpr auto kFliesReport = "FliesReport";
-        constexpr auto kFliesActorSwap = "FliesActorSwap";
         constexpr auto kUiSection = "UI";
         constexpr auto kRecentPlugins = "RecentPlugins";
         constexpr auto kLastPage = "LastPage";
@@ -102,12 +100,6 @@ namespace fusiontools {
             return std::clamp(value, 1.0f, 179.0f);
         }
 
-        std::uint32_t ReadHotkey(const fusionframework::config::Document& a_document, const char* a_key, std::uint32_t a_default)
-        {
-            const auto value = a_document.GetInt(kHotkeysSection, a_key, a_default);
-            return value >= 0 && value <= 0xFF ? static_cast<std::uint32_t>(value) : a_default;
-        }
-
         std::uint32_t ReadSpawnQuantity(const fusionframework::config::Document& a_document)
         {
             return static_cast<std::uint32_t>(std::clamp<std::int64_t>(a_document.GetInt(kSettingsSection, kSpawnQuantity, 1), 1, 10000));
@@ -129,6 +121,7 @@ namespace fusiontools {
         consoleCopyFields_.store(fields, std::memory_order_relaxed);
         autoGodMode_.store(ReadBool(document, kAutoGodMode), std::memory_order_relaxed);
         characterPreview_.store(ReadBool(document, kCharacterPreview), std::memory_order_relaxed);
+        filmCameraEnabled_.store(ReadBool(document, kFilmCamera), std::memory_order_relaxed);
         enhancedConsole_.store(document.GetBool(kSettingsSection, kEnhancedConsole, true), std::memory_order_relaxed);
         consoleSelectionHighlight_.store(document.GetBool(kSettingsSection, kConsoleSelectionHighlight, true), std::memory_order_relaxed);
         consoleHighlightOnlyWhileOpen_.store(ReadBool(document, kConsoleHighlightOnlyWhileOpen), std::memory_order_relaxed);
@@ -160,16 +153,19 @@ namespace fusiontools {
         hideCutEquipmentRecords_.store(ReadBool(document, kHideCutEquipmentRecords), std::memory_order_relaxed);
         spawnQuantity_.store(ReadSpawnQuantity(document), std::memory_order_relaxed);
         includeWeaponAmmo_.store(document.GetBool(kSettingsSection, kIncludeWeaponAmmo, true), std::memory_order_relaxed);
-        engineLabHotkey_.store(ReadHotkey(document, kEngineLab, 0x24), std::memory_order_relaxed);
-        workbenchHotkey_.store(ReadHotkey(document, kWorkbench, 0x79), std::memory_order_relaxed);
-        // The Flies actions mutate Scorchbeast race data, so they stay unbound unless the config opts in.
-        fliesToggleHotkey_.store(ReadHotkey(document, kFliesToggle, 0), std::memory_order_relaxed);
-        fliesReportHotkey_.store(ReadHotkey(document, kFliesReport, 0), std::memory_order_relaxed);
-        fliesActorSwapHotkey_.store(ReadHotkey(document, kFliesActorSwap, 0), std::memory_order_relaxed);
         cameraFovOverride_.store(
             ReadBool(document, kCameraFovOverride, kCameraSection), std::memory_order_relaxed);
         for (std::size_t index = 0; index < kCameraFovCount; ++index) {
             cameraFov_[index].store(ReadCameraFov(document, kCameraFovKeys[index]), std::memory_order_relaxed);
+        }
+        for (std::size_t shot = 0; shot < filmShots_.size(); ++shot) {
+            const std::string name = FilmCamera::kShotNames[shot];
+            const auto& fallback = FilmCamera::kDefaults[shot];
+            const auto read = [&](const char* a_part, float a_default) {
+                return static_cast<float>(document.GetFloat(kFilmSection, name + a_part, a_default));
+            };
+            filmShots_[shot].store(FilmCamera::Valid({ read("Angle", fallback.angle), read("Height", fallback.height),
+                read("Distance", fallback.distance) }, fallback));
         }
         {
             std::scoped_lock lock(textMutex_);
@@ -187,7 +183,7 @@ namespace fusiontools {
             if (!textInputs_.is_object()) textInputs_ = nlohmann::json::object();
         }
         REX::INFO(
-            "FusionTools settings loaded: copyFormID={} consoleDump={} animLog={} attackLog={} locomotionLog={} catalogLog={} keepSearch={} equipmentFilters=[{},{},{}] spawnQuantity={} hotkeys=[{},{},{},{},{}] path={}",
+            "FusionTools settings loaded: copyFormID={} consoleDump={} animLog={} attackLog={} locomotionLog={} catalogLog={} keepSearch={} equipmentFilters=[{},{},{}] spawnQuantity={} path={}",
             CopyFormIDOnSpawn(),
             DumpConsoleSelectionToLog(),
             LogAnimationEvents(),
@@ -199,12 +195,33 @@ namespace fusiontools {
             HideCreatureEquipmentRecords(),
             HideUnplayableEquipmentRecords(),
             SpawnQuantity(),
-            EngineLabHotkey(),
-            WorkbenchHotkey(),
-            FliesToggleHotkey(),
-            FliesReportHotkey(),
-            FliesActorSwapHotkey(),
             PathText(SettingsPath()));
+    }
+
+    void DevToolsSettings::MoveHotkeys()
+    {
+        const auto old = SettingsStore().Load();
+        if (!old.Table(kHotkeysSection)) return;
+        const auto changed = [&](const hotkeys::Hotkey& a_hotkey) {
+            const auto key = old.TryGetInt(kHotkeysSection, a_hotkey.id);
+            return key && *key >= 0 && *key <= 0xFF && *key != a_hotkey.key;
+        };
+        if (std::ranges::any_of(hotkeys::kAll, changed)) {
+            fusionframework::config::Store shared(SettingsPath().parent_path() / "FusionUI.toml", "");
+            const bool moved = shared.Update([&](fusionframework::config::Document& document) {
+                for (const auto& hotkey : hotkeys::kAll) {
+                    const auto saved = std::format("{}.{}", hotkeys::kProvider, hotkey.id);
+                    if (changed(hotkey) && !document.Has(kHotkeysSection, saved))
+                        document.Set(kHotkeysSection, saved, std::format("{},0", old.GetInt(kHotkeysSection, hotkey.id, 0)));
+                }
+            });
+            if (!moved) {
+                REX::WARN("FusionTools could not move its keys to FusionUI.toml; trying again next start");
+                return;
+            }
+            REX::INFO("FusionTools moved its keys from FusionTools.toml to FusionUI.toml");
+        }
+        SettingsStore().Update([](fusionframework::config::Document& document) { document.Root().as_table().erase(kHotkeysSection); });
     }
 
     bool DevToolsSettings::CopyFormIDOnSpawn() const
@@ -338,31 +355,6 @@ namespace fusiontools {
         return spawnQuantity_.load(std::memory_order_relaxed);
     }
 
-    std::uint32_t DevToolsSettings::EngineLabHotkey() const
-    {
-        return engineLabHotkey_.load(std::memory_order_relaxed);
-    }
-
-    std::uint32_t DevToolsSettings::WorkbenchHotkey() const
-    {
-        return workbenchHotkey_.load(std::memory_order_relaxed);
-    }
-
-    std::uint32_t DevToolsSettings::FliesToggleHotkey() const
-    {
-        return fliesToggleHotkey_.load(std::memory_order_relaxed);
-    }
-
-    std::uint32_t DevToolsSettings::FliesReportHotkey() const
-    {
-        return fliesReportHotkey_.load(std::memory_order_relaxed);
-    }
-
-    std::uint32_t DevToolsSettings::FliesActorSwapHotkey() const
-    {
-        return fliesActorSwapHotkey_.load(std::memory_order_relaxed);
-    }
-
     bool DevToolsSettings::CameraFovOverride() const
     {
         return cameraFovOverride_.load(std::memory_order_relaxed);
@@ -371,6 +363,11 @@ namespace fusiontools {
     float DevToolsSettings::CameraFov(std::size_t a_index) const
     {
         return a_index < kCameraFovCount ? cameraFov_[a_index].load(std::memory_order_relaxed) : 0.0f;
+    }
+
+    FilmCamera::Framing DevToolsSettings::FilmShot(std::size_t a_shot) const
+    {
+        return filmShots_[a_shot].load();
     }
 
     void DevToolsSettings::SetCopyFormIDOnSpawn(bool a_enabled)
@@ -404,10 +401,21 @@ namespace fusiontools {
         Save(kCharacterPreview, a_enabled);
     }
 
+    bool DevToolsSettings::FilmCameraEnabled() const
+    {
+        return filmCameraEnabled_.load(std::memory_order_relaxed);
+    }
+
+    void DevToolsSettings::SetFilmCameraEnabled(bool a_enabled)
+    {
+        filmCameraEnabled_.store(a_enabled, std::memory_order_relaxed);
+        Save(kFilmCamera, a_enabled);
+    }
+
     void DevToolsSettings::ResetSettingsPage()
     {
         const bool saved = SettingsStore().Update([](fusionframework::config::Document& document) {
-            for (const auto* key : { kCopyFormIDOnSpawn, kConsoleCopyFields, kAutoGodMode, kCharacterPreview, kEnhancedConsole, kConsoleSelectionHighlight,
+            for (const auto* key : { kCopyFormIDOnSpawn, kConsoleCopyFields, kAutoGodMode, kCharacterPreview, kFilmCamera, kEnhancedConsole, kConsoleSelectionHighlight,
                      kConsoleHighlightOnlyWhileOpen, kConsoleHideWithMenus, kConsoleShowInvisible, kConsoleAutoPRID, kConsoleClickPlayer, kConsoleClickInvisible, kDumpConsoleSelectionToLog,
                      kLogCatalogRequests })
                 document.Remove(kSettingsSection, key);
@@ -561,6 +569,25 @@ namespace fusiontools {
                                0.0f;
         cameraFov_[a_index].store(value, std::memory_order_relaxed);
         Put(kCameraSection, kCameraFovKeys[a_index], value);
+    }
+
+    void DevToolsSettings::SetFilmShot(std::size_t a_shot, const FilmCamera::Framing& a_framing)
+    {
+        filmShots_[a_shot].store(FilmCamera::Valid(a_framing, FilmCamera::kDefaults[a_shot]));
+    }
+
+    void DevToolsSettings::SaveFilmShots()
+    {
+        const bool saved = SettingsStore().Update([this](fusionframework::config::Document& document) {
+            for (std::size_t shot = 0; shot < filmShots_.size(); ++shot) {
+                const std::string name = FilmCamera::kShotNames[shot];
+                const auto framing = FilmShot(shot);
+                document.Set(kFilmSection, name + "Angle", framing.angle);
+                document.Set(kFilmSection, name + "Height", framing.height);
+                document.Set(kFilmSection, name + "Distance", framing.distance);
+            }
+        });
+        if (!saved) REX::WARN("FusionTools could not save the film shots in {}", PathText(SettingsPath()));
     }
 
     std::vector<std::string> DevToolsSettings::RecentPlugins() const

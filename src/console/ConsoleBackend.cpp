@@ -4,12 +4,14 @@
 #include "DevToolsSettings.h"
 #include "DevToolsService.h"
 #include "GameText.h"
+#include "RecordPlugins.h"
 #include "console/SelectionOutline.h"
 #include "console/CommandHistory.h"
 #include "console/NativePick.h"
 #include "ui/Model.h"
 #include "ui/ConsoleUI.h"
 #include "ui/UiText.h"
+#include "fusionui/fo4/MenuRefs.h"
 
 #include <RE/C/ConsoleLog.h>
 #include <RE/N/NiCamera.h>
@@ -21,11 +23,12 @@
 
 namespace fusiontools::console {
     namespace {
+        namespace menurefs = fusionui::fo4::menurefs;
+
         const char* NotReadyReason() {
-            const auto* menus = RE::UI::GetSingleton();
-            if (!menus) return "no UI";
-            if (menus->GetMenuOpen<RE::LoadingMenu>()) return "loading menu open";
-            if (menus->GetMenuOpen<RE::MainMenu>()) return "main menu open";
+            if (!RE::UI::GetSingleton()) return "no UI";
+            if (menurefs::IsOpen<RE::LoadingMenu>()) return "loading menu open";
+            if (menurefs::IsOpen<RE::MainMenu>()) return "main menu open";
             auto* player = RE::PlayerCharacter::GetSingleton();
             if (!player) return "no player";
             auto* cell = player->GetParentCell();
@@ -51,8 +54,7 @@ namespace fusiontools::console {
         }
 
         bool VanillaConsoleOpen() {
-            const auto* menus = RE::UI::GetSingleton();
-            return menus && menus->GetMenuOpen<RE::Console>();
+            return menurefs::IsOpen<RE::Console>();
         }
 
         bool HiddenWithMenus() {
@@ -124,13 +126,10 @@ namespace fusiontools::console {
 
         nlohmann::json Metadata(const RE::TESForm* form) {
             if (!form) return nlohmann::json::object();
-            const auto* origin = form->GetFile(0);
-            const auto* overrideFile = form->GetFile(-1);
-            return {{"formID", ID(form)}, {"editorID", DevToolsService::LookupEditorID(form)},
+            return WithLastOverride({{"formID", ID(form)}, {"editorID", DevToolsService::LookupEditorID(form)},
                 {"type", form->GetFormTypeString() ? form->GetFormTypeString() : ""},
-                {"plugin", origin ? std::string(origin->GetFilename()) : ""},
-                {"lastOverride", overrideFile ? std::string(overrideFile->GetFilename()) : ""},
-                {"dynamic", (form->GetFormID() >> 24) == 0xFF}};
+                {"plugin", PluginName(form, "")},
+                {"dynamic", (form->GetFormID() >> 24) == 0xFF}}, form);
         }
     }
 
@@ -264,8 +263,7 @@ namespace fusiontools::console {
         }
         REX::INFO("FusionTools console selection tint set to 0x{:08X}", static_cast<std::uint32_t>(tintSetting_->GetInt()));
         // The engine tints only when the pick changes, so re-pick the current target to apply the new color.
-        auto* menus = RE::UI::GetSingleton();
-        const auto menu = menus ? menus->GetMenu<RE::Console>() : nullptr;
+        const auto menu = menurefs::Get<RE::Console>();
         auto handle = RE::Console::GetPickRef();
         if (!menu || !handle) return;
         RE::ObjectRefHandle none{};
@@ -458,7 +456,7 @@ namespace fusiontools::console {
 
     void Backend::CaptureNativeOutput() {
         std::scoped_lock lock(mutex_);
-        if (!session_.IsOpen()) return;
+        if (!session_.Enabled()) return;
         const auto buffer = NativeBuffer();
         const bool changed = session_.ObserveBuffer(buffer);
         const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -517,8 +515,7 @@ namespace fusiontools::console {
             ReleaseClient(false);
             return;
         }
-        auto* menus = RE::UI::GetSingleton();
-        const auto menu = menus ? menus->GetMenu<RE::Console>() : nullptr;
+        const auto menu = menurefs::Get<RE::Console>();
         if (!menu || menu->minimized || !menu->uiMovie) { session_.Close(); ReleaseClient(false); return; }
         if (!session_.IsOpen()) {
             if (!session_.Open()) return;
@@ -580,8 +577,7 @@ namespace fusiontools::console {
         if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return false;
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* cell = player ? player->GetParentCell() : nullptr;
-        auto* menus = RE::UI::GetSingleton();
-        const auto menu = menus ? menus->GetMenu<RE::Console>() : nullptr;
+        const auto menu = menurefs::Get<RE::Console>();
         if (!cell || !menu) return false;
         const auto native = NativeConsolePick(x, y);
         const auto& settings = DevToolsSettings::Get();
@@ -676,7 +672,7 @@ namespace fusiontools::console {
         const auto target = RE::Console::GetPickRef().get();
         if (autoPrid_.NeedsTarget(true, selectionEpoch_, epoch, VanillaConsoleOpen() && !suppressUntilNativeCloses_, !session_.Loading() && PlayerReady(),
                 batch_.Running(), valid, valid ? reference->GetFormID() : 0, target ? target->GetFormID() : 0)) {
-            const auto menu = RE::UI::GetSingleton()->GetMenu<RE::Console>();
+            const auto menu = menurefs::Get<RE::Console>();
             if (menu) menu->SetCurrentPickREFR(&handle);
         }
     }

@@ -12,6 +12,13 @@ namespace fusiontools::ui {
         for (const char* key : {"name", "editorID", "formID"}) if (const auto text = form.value(key, ""); !text.empty()) return text;
         return "-";
     }
+    inline std::string WinningOverride(const nlohmann::json& form) { return form.is_object() ? form.value("lastOverride", "") : ""; }
+    // "Origin.esm", or "Origin.esm → Patch.esp" when another plugin's version of the record wins.
+    inline std::string PluginLabel(const nlohmann::json& form, std::string_view noPlugin = "") {
+        const auto plugin = form.is_object() ? form.value("plugin", "") : "";
+        const auto winner = WinningOverride(form);
+        return (plugin.empty() ? std::string(noPlugin) : plugin) + (winner.empty() ? "" : " \xE2\x86\x92 " + winner);
+    }
     inline std::vector<std::pair<const char*, std::string>> InspectorHeaderRows(const nlohmann::json& report) {
         const auto formLine = [](const nlohmann::json& form) {
             if (!form.is_object()) return std::string{"-"};
@@ -22,9 +29,11 @@ namespace fusiontools::ui {
         const auto reference = report.value("reference", nlohmann::json::object());
         const auto base = report.value("base", nlohmann::json::object());
         std::vector<std::pair<const char*, std::string>> rows{
-            {"Reference", formLine(reference) + "  " + reference.value("plugin", "")},
-            {"Base", formLine(base) + "  " + base.value("type", "")},
-            {"Cell", formLine(report.value("cell", nlohmann::json::object()))}};
+            {"Reference", formLine(reference) + "  " + reference.value("plugin", "")}};
+        if (const auto winner = WinningOverride(reference); !winner.empty()) rows.emplace_back("Winning override", winner);
+        rows.emplace_back("Base", formLine(base) + "  " + base.value("type", ""));
+        if (const auto winner = WinningOverride(base); !winner.empty()) rows.emplace_back("Winning override", winner);
+        rows.emplace_back("Cell", formLine(report.value("cell", nlohmann::json::object())));
         if (const auto position = report.value("position", std::vector<float>{}); position.size() == 3)
             rows.emplace_back("Position", std::format("{:.1f}  {:.1f}  {:.1f}", position[0], position[1], position[2]));
         if (report.value("isActor", false)) {
@@ -52,10 +61,7 @@ namespace fusiontools::ui {
         auto text = std::string(label) + " FormID: " + SelectionField(form, "formID") +
             " | EID: " + SelectionField(form, "editorID") + " | Type: " + SelectionField(form, "type") +
             " | Plugin: " + SelectionField(form, "plugin");
-        if (form.is_object()) {
-            const auto last = form.value("lastOverride", "");
-            if (!last.empty() && last != form.value("plugin", "")) text += " | Last override: " + last;
-        }
+        if (const auto winner = WinningOverride(form); !winner.empty()) text += " | Winning override: " + winner;
         return text;
     }
     inline std::string SelectionHeaderText(const nlohmann::json& selection) {
@@ -64,7 +70,7 @@ namespace fusiontools::ui {
         const auto reference = selection.value("reference", nlohmann::json::object());
         const auto base = selection.value("base", nlohmann::json::object());
         return selection.value("name", "") + "  REF " + SelectionField(reference, "formID") + "  BASE " + SelectionField(base, "formID") +
-            "  " + SelectionField(base, "editorID") + "  " + SelectionField(base, "plugin");
+            "  " + SelectionField(base, "editorID") + "  " + PluginLabel(base, SelectionField(base, "plugin"));
     }
     inline std::string SelectionDetailsText(const nlohmann::json& selection) {
         if (selection.contains("geometry")) return "Geometry: " + selection.value("geometry", "") +
@@ -81,8 +87,7 @@ namespace fusiontools::ui {
             text += std::string(label) + " FormID: " + SelectionField(form, "formID") +
                 " | Type: " + SelectionField(form, "type") + "\n" + label + " EID: " + SelectionField(form, "editorID") +
                 " | Plugin: " + SelectionField(form, "plugin");
-            const auto last = form.value("lastOverride", "");
-            if (!last.empty() && last != form.value("plugin", "")) text += " | Last override: " + last;
+            if (const auto winner = WinningOverride(form); !winner.empty()) text += " | Winning override: " + winner;
         }
         return text;
     }

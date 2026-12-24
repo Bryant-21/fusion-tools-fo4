@@ -5,6 +5,7 @@
 #include "CameraFovController.h"
 #include "CharacterView.h"
 #include "DialogueCameraTrace.h"
+#include "FilmCamera.h"
 #include "GameIDs.h"
 
 #include "fusionframework/Hooks.h"
@@ -25,6 +26,7 @@ namespace fusiontools::CameraUpdateHook {
             if (a_camera) {
                 DialogueCameraTrace::Sample(*a_camera);
                 CharacterView::Tick(*a_camera);
+                FilmCamera::Tick(*a_camera);
             }
         }
     }

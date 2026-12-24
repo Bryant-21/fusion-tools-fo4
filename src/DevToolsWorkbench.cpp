@@ -6,6 +6,7 @@
 #include "GameIDs.h"
 #include "GameText.h"
 #include "ItemFlags.h"
+#include "RecordPlugins.h"
 #include "SearchQuery.h"
 #include "TargetedConsoleCommand.h"
 #include "ui/UiText.h"
@@ -80,23 +81,28 @@ namespace fusiontools {
             return name.empty() ? EditorID(a_form) : Utf8(name);
         }
 
-        nlohmann::json FormSummary(const RE::TESForm* a_form)
+        // For bookmarks and favorites: a saved override name would go stale when the load order changes.
+        nlohmann::json SavedSummary(const RE::TESForm* a_form)
         {
             if (!a_form) {
                 return nullptr;
             }
-            const auto* file = a_form->GetFile(0);
             nlohmann::json result{
                 { "formID", FormIDString(a_form->GetFormID()) },
                 { "editorID", EditorID(a_form) },
                 { "name", FormName(a_form) },
-                { "plugin", file ? std::string(file->GetFilename()) : "<dynamic>" },
+                { "plugin", PluginName(a_form) },
                 { "type", SafeText(a_form->GetFormTypeString()) },
                 { "recordFlags", itemflags::Record(a_form->GetFormFlags(), a_form->GetFormTypeString()) },
             };
             if (auto* weapon = a_form->As<RE::TESObjectWEAP>())
                 result["weaponFlags"] = itemflags::Weapon(weapon->weaponData.flags.underlying());
             return result;
+        }
+
+        nlohmann::json FormSummary(const RE::TESForm* a_form)
+        {
+            return a_form ? WithLastOverride(SavedSummary(a_form), a_form) : nlohmann::json(nullptr);
         }
 
         // Saved ids carry the load order they were made in; the plugin named beside them finds the form after a change.
@@ -891,7 +897,7 @@ namespace fusiontools {
                 return Failure("addBookmark", i18n::Text("Player location is not available"));
             }
             const auto position = player->GetPosition();
-            bookmark["cell"] = FormSummary(cell);
+            bookmark["cell"] = SavedSummary(cell);
             bookmark["cellFormID"] = FormIDString(cell->GetFormID());
             bookmark["interior"] = cell->IsInterior();
             bookmark["position"] = {
@@ -905,7 +911,7 @@ namespace fusiontools {
             if (cell->IsInterior()) {
                 bookmark["editorID"] = EditorID(cell);
             } else if (cell->worldSpace && cell->GetCoordinates()) {
-                bookmark["worldspace"] = FormSummary(cell->worldSpace);
+                bookmark["worldspace"] = SavedSummary(cell->worldSpace);
                 bookmark["worldspaceFormID"] = FormIDString(cell->worldSpace->GetFormID());
                 bookmark["gridX"] = cell->GetCoordinates()->cellX;
                 bookmark["gridY"] = cell->GetCoordinates()->cellY;
@@ -918,8 +924,8 @@ namespace fusiontools {
                 return Failure("addBookmark", i18n::Text("Target reference is not available"));
             }
             bookmark["formID"] = FormIDString(target->GetFormID());
-            bookmark["target"] = FormSummary(target);
-            bookmark["base"] = FormSummary(target->GetObjectReference());
+            bookmark["target"] = SavedSummary(target);
+            bookmark["base"] = SavedSummary(target->GetObjectReference());
         } else {
             return Failure("addBookmark", i18n::Text("Unknown bookmark kind"));
         }
@@ -1080,7 +1086,7 @@ namespace fusiontools {
                 }
             }
             if (favorite) {
-                auto entry = FormSummary(form);
+                auto entry = SavedSummary(form);
                 entry["kind"] = std::move(a_kind);
                 favorites.push_back(std::move(entry));
             }

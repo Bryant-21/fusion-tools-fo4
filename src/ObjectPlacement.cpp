@@ -4,6 +4,7 @@
 #include "ObjectPlacementRules.h"
 #include "DevToolsService.h"
 #include "GameText.h"
+#include "Hotkeys.h"
 #include "ui/Model.h"
 #include "ui/ObjectPlacementUI.h"
 #include "ui/UiText.h"
@@ -26,10 +27,17 @@ namespace fusiontools::placement {
         RE::BSTSmartPointer<RE::BSInputEnableLayer> wheelLock;
         PlacementControls controls;
         float rotateLeft = 0, rotateRight = 0;
-        float lower = 0, raise = 0;
+        float lower = 0, raise = 0, heightMode = 0;
         RE::NiPoint3 position{}, angles{};
         nlohmann::json report;
         auto lastTick = std::chrono::steady_clock::now(), requestedAt = lastTick;
+
+        // A keyboard key's hold, read directly: the engine's button code for Ctrl and Alt does not match kLControl/kLAlt
+        // on every runtime.
+        float KeyHeld(const hotkeys::Hotkey& hotkey) {
+            const int key = hotkeys::Current(hotkey).first;
+            return key > 0 && key < 256 && (GetAsyncKeyState(key) & 0x8000) ? 1.0F : 0.0F;
+        }
 
         void Publish() {
             report["active"] = active.load();
@@ -169,9 +177,7 @@ namespace fusiontools::placement {
             const auto now = std::chrono::steady_clock::now();
             const auto elapsed = std::chrono::duration<float>(now - lastTick).count();
             controls.Rotate(rotateLeft, rotateRight, elapsed);
-            // Keyboard Ctrl/Alt read directly: the engine's button code for them does not match kLControl/kLAlt on every runtime.
-            const auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) ? 1.0F : 0.0F; };
-            controls.Elevate(std::max(lower, held(VK_CONTROL)), std::max(raise, held(VK_MENU)), elapsed);
+            controls.Elevate(std::max(lower, KeyHeld(hotkeys::kPlaceLower)), std::max(raise, KeyHeld(hotkeys::kPlaceRaise)), elapsed);
             lastTick = now;
             const auto origin = player->GetPosition();
             const float facing = player->data.angle.z;
@@ -242,38 +248,47 @@ namespace fusiontools::placement {
             }
             void OnButtonEvent(const RE::ButtonEvent* button) override {
                 if (!button || !active.load() || !opened) return;
-                const auto key = button->GetBSButtonCode();
-                const bool lowering = key == RE::BS_BUTTON_CODE::kLControl || key == RE::BS_BUTTON_CODE::kRControl ||
-                    key == RE::BS_BUTTON_CODE::kDPAD_Down;
-                const bool raising = key == RE::BS_BUTTON_CODE::kLAlt || key == RE::BS_BUTTON_CODE::kRAlt ||
-                    key == RE::BS_BUTTON_CODE::kDPAD_Up;
-                const bool toggleSnap = key == RE::BS_BUTTON_CODE::kG || key == RE::BS_BUTTON_CODE::kDPAD_Left;
-                if (lowering || raising || toggleSnap) {
+                const auto id = static_cast<int>(button->idCode);
+                const int code = button->device == RE::INPUT_DEVICE::kGamepad ? fusionui::keys::FromGamepadMask(static_cast<unsigned int>(id)) :
+                    button->device == RE::INPUT_DEVICE::kKeyboard ? id : button->device == RE::INPUT_DEVICE::kMouse ? 256 + id : 0;
+                // A controller chord's first button must be held for the press; a release always matches, so a hold ends.
+                const int held = button->QPressed() ? fusionui::keys::HeldPadButton(fusionui::keys::HeldModifiers()) : -1;
+                const auto is = [code, held](const hotkeys::Hotkey& hotkey) {
+                    const auto [key, modifiers] = hotkeys::Current(hotkey);
+                    const int first = fusionui::keys::HeldPadButton(modifiers);
+                    return code && key == code && (!first || held < 0 || held == first);
+                };
+                const bool lowering = is(hotkeys::kPlaceLower) || is(hotkeys::kPlaceLowerPad);
+                const bool raising = is(hotkeys::kPlaceRaise) || is(hotkeys::kPlaceRaisePad);
+                const bool toggleSnap = is(hotkeys::kPlaceSnap) || is(hotkeys::kPlaceSnapPad);
+                const bool heightHeld = is(hotkeys::kPlaceHeight) || is(hotkeys::kPlaceHeightPad);
+                if (lowering || raising || toggleSnap || heightHeld) {
                     const auto value = button->QAnalogValue();
                     const auto justPressed = button->QJustPressed();
-                    const_cast<RE::ButtonEvent*>(button)->disabled = true;
-                    fusionui::QueueGameTask([lowering, raising, toggleSnap, value, justPressed] {
+                    // The height key only modifies the wheel; the game keeps it.
+                    if (lowering || raising || toggleSnap) const_cast<RE::ButtonEvent*>(button)->disabled = true;
+                    fusionui::QueueGameTask([lowering, raising, toggleSnap, heightHeld, value, justPressed] {
                         if (!active.load() || !opened.load()) return;
                         if (lowering) lower = value;
                         if (raising) raise = value;
+                        if (heightHeld) heightMode = value;
                         if (toggleSnap && justPressed) controls.snapToGround = !controls.snapToGround;
                     });
-                    return;
+                    if (lowering || raising || toggleSnap) return;
                 }
                 const auto event = button->QRawUserEvent();
                 if (event != "LTrigger" && event != "RTrigger" && event != "Accept" && event != "Activate" &&
                     event != "Cancel" && event != "UIMenuCancel" && event != "CloseMenu" && event != "ZoomIn" && event != "ZoomOut") return;
                 const auto value = button->QAnalogValue();
                 const auto justPressed = button->QJustPressed(), pressed = button->QPressed();
-                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                 const_cast<RE::ButtonEvent*>(button)->disabled = true;
-                fusionui::QueueGameTask([event, value, justPressed, pressed, shift] {
+                fusionui::QueueGameTask([event, value, justPressed, pressed] {
                     if (!active.load() || !opened.load()) return;
                     if (event == "LTrigger" || event == "RTrigger")
                         (event == "LTrigger" ? rotateLeft : rotateRight) = value;
                     else if (event == "Accept" || event == "Activate") { if (justPressed) Confirm(); }
                     else if (event == "Cancel" || event == "UIMenuCancel" || event == "CloseMenu") { if (justPressed) Cancel(); }
-                    else if (pressed) controls.Wheel(event == "ZoomIn", shift);
+                    else if (pressed) controls.Wheel(event == "ZoomIn", heightMode > 0 || KeyHeld(hotkeys::kPlaceHeight));
                 });
             }
         };
@@ -300,7 +315,7 @@ namespace fusiontools::placement {
         cellAtOpen = player->parentCell;
         controls = {};
         rotateLeft = rotateRight = 0;
-        lower = raise = 0;
+        lower = raise = heightMode = 0;
         valid = opened = false;
         position = player->GetPosition();
         angles = {};

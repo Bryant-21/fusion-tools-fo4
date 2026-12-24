@@ -1,24 +1,27 @@
 #include "HotkeyHandler.h"
 
 #include "DevToolsSettings.h"
+#include "FilmCamera.h"
 #include "FliesProbe.h"
+#include "Hotkeys.h"
 #include "ui/DevToolsUI.h"
 #include "ui/EngineSource.h"
 #include "ui/UiText.h"
-#include "fusionui/Keybindings.h"
+#include "fusionui/fo4/MenuRefs.h"
 #include "fusionframework/InputHandlers.h"
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <chrono>
+#include <string_view>
 
 namespace fusiontools {
     namespace {
-        constexpr std::uint32_t kPadBack = 0x0020;  // XInput Back: View on Xbox, Share/Create on PlayStation
         constexpr auto kTapGap = std::chrono::milliseconds(450);
 
-        // Controller open gesture: three Back taps, each within kTapGap of the one before.
-        bool TripleTapBack()
+        // Controller open gesture: three taps, each within kTapGap of the one before.
+        bool TripleTap()
         {
             static int taps = 0;
             static std::chrono::steady_clock::time_point last;
@@ -30,13 +33,78 @@ namespace fusiontools {
             return true;
         }
 
-        bool Matches(std::uint32_t a_pressed, std::uint32_t a_configured)
+        // In fusionui::keys::Hotkey codes.
+        int KeyOf(const RE::ButtonEvent& a_event)
         {
-            return a_configured != 0 && a_pressed == a_configured;
+            switch (a_event.device.get()) {
+            case RE::INPUT_DEVICE::kGamepad: return fusionui::keys::FromGamepadMask(static_cast<unsigned int>(a_event.idCode));
+            case RE::INPUT_DEVICE::kMouse: return 256 + static_cast<int>(a_event.idCode);
+            case RE::INPUT_DEVICE::kKeyboard: return static_cast<int>(a_event.idCode);
+            default: return 0;
+            }
+        }
+
+        int HeldModifiers()
+        {
+            const auto held = [](int a_key) { return (::GetAsyncKeyState(a_key) & 0x8000) != 0; };
+            return (held(VK_SHIFT) ? 1 : 0) | (held(VK_CONTROL) ? 2 : 0) | (held(VK_MENU) ? 4 : 0);
+        }
+
+        bool Typing()
+        {
+            const auto* controls = RE::ControlMap::GetSingleton();
+            return (controls && controls->byTextEntryCount > 0) || fusionui::fo4::menurefs::IsOpen(RE::Console::MENU_NAME);
+        }
+
+        // The id of the hotkey this press belongs to, or empty.
+        std::string_view Pressed(const RE::ButtonEvent& a_event)
+        {
+            const int key = KeyOf(a_event);
+            if (!key) return {};
+            const std::pair chord{key, HeldModifiers()};
+            const auto found = std::ranges::find(hotkeys::kAll, chord, hotkeys::Current);
+            return found == hotkeys::kAll.end() || (!hotkeys::WorksWhileTyping(key) && Typing()) ? std::string_view{} : found->id;
+        }
+
+        // Extra modifiers are allowed: Shift is held to sprint and Ctrl to sneak while filming.
+        int FilmKey(const RE::ButtonEvent& a_event, const auto& a_hotkeys)
+        {
+            const int key = KeyOf(a_event);
+            if (!key) return -1;
+            const auto found = std::ranges::find_if(a_hotkeys, [key](const hotkeys::Hotkey& hotkey) {
+                const auto [wanted, modifiers] = hotkeys::Current(hotkey);
+                return wanted == key && (HeldModifiers() & modifiers) == modifiers;
+            });
+            if (found == a_hotkeys.end() || (!hotkeys::WorksWhileTyping(key) && Typing())) return -1;
+            return static_cast<int>(found - a_hotkeys.begin());
+        }
+
+        bool Film(const RE::ButtonEvent& a_event, bool a_act)
+        {
+            if (!a_event.QPressed() || !DevToolsSettings::Get().FilmCameraEnabled()) return false;
+            if (const int shot = a_event.QJustPressed() ? FilmKey(a_event, hotkeys::kFilmShots) : -1; shot >= 0) {
+                if (a_act) FilmCamera::SetShot(shot == FilmCamera::Shot() ? FilmCamera::kOff : shot);
+                return true;
+            }
+            if (FilmCamera::Shot() == FilmCamera::kOff) return false;
+            const int framing = FilmKey(a_event, hotkeys::kFilmFraming);
+            if (framing < 0) return false;
+            if (!a_act) return true;
+            const std::string_view id = hotkeys::kFilmFraming[static_cast<std::size_t>(framing)].id;
+            const auto axis = [id](const hotkeys::Hotkey& less, const hotkeys::Hotkey& more) { return id == more.id ? 1.0F : id == less.id ? -1.0F : 0.0F; };
+            if (id == hotkeys::kFilmReset.id) FilmCamera::ResetShot();
+            else FilmCamera::Push(axis(hotkeys::kFilmLeft, hotkeys::kFilmRight), axis(hotkeys::kFilmDown, hotkeys::kFilmUp),
+                axis(hotkeys::kFilmCloser, hotkeys::kFilmFarther));
+            return true;
+        }
+
+        bool IsPadOpen(int a_key)
+        {
+            return a_key && a_key == hotkeys::Current(hotkeys::kWorkbenchPad).first;
         }
 
         // The shader plugin owns End and forwards it to DevTools when configured.
-        bool F4FXOwnsEngineLabKey(std::uint32_t a_key)
+        bool F4FXOwnsEngineLabKey(int a_key)
         {
             return a_key == VK_END && ui::engine::F4FXLoaded();
         }
@@ -50,36 +118,21 @@ namespace fusiontools {
 
     void HotkeyHandler::Register()
     {
-        auto* controls = RE::MenuControls::GetSingleton();
-        if (!controls) {
-            REX::WARN("FusionTools could not register keyboard hotkeys: MenuControls unavailable");
+        if (!RE::MenuControls::GetSingleton()) {
+            REX::WARN("FusionTools could not register hotkeys: MenuControls unavailable");
             return;
         }
+        for (const auto& hotkey : hotkeys::kAll) {
+            fusionui::keys::RegisterHandledHotkey(hotkeys::kProvider, "Fusion Tools", {hotkey.id, hotkey.label, hotkey.key},
+                [](fusionui::keys::Binding& binding) {
+                    binding.contexts = {"*"};
+                    binding.conditions = i18n::Text("Registered MenuControls shortcut; another focused UI can consume input first.");
+                });
+            const auto [key, modifiers] = hotkeys::Current(hotkey);
+            REX::INFO("FusionTools hotkey {}: key {} modifiers {}", hotkey.id, key, modifiers);
+        }
+        hotkeys::RegisterHandled();
         fusionframework::input::Register(GetSingleton());
-        const auto& settings = DevToolsSettings::Get();
-        ui::DevToolsUI::Get().SetCloseKeys(settings.WorkbenchHotkey(), settings.EngineLabHotkey());
-        fusionui::keys::Register("FusionTools", "Fusion Tools", [] {
-            std::vector<fusionui::keys::Binding> bindings;
-            const auto& current = DevToolsSettings::Get();
-            const auto add = [&](const char* id, const char* label, std::uint32_t key, int modifiers = 0) {
-                if (!key) return;
-                bindings.push_back({id, label, "", fusionui::keys::FromVirtualKey(key), modifiers, false, {"*"}, "press",
-                    i18n::Text("Registered MenuControls shortcut; another focused UI can consume input first.")});
-            };
-            add("workbench", "Open workbench", current.WorkbenchHotkey());
-            if (!F4FXOwnsEngineLabKey(current.EngineLabHotkey())) add("engineLab", "Open Engine Lab", current.EngineLabHotkey());
-            add("fliesToggle", "Toggle flies race flag", current.FliesToggleHotkey());
-            add("fliesReport", "Report flies", current.FliesReportHotkey());
-            add("fliesActorSwap", "Toggle nearest actor race", current.FliesActorSwapHotkey());
-            return bindings;
-        });
-        REX::INFO(
-            "FusionTools keyboard hotkeys registered: workbench={} engineLab={} Flies toggle={} report={} actor swap={}",
-            settings.WorkbenchHotkey(),
-            settings.EngineLabHotkey(),
-            settings.FliesToggleHotkey(),
-            settings.FliesReportHotkey(),
-            settings.FliesActorSwapHotkey());
     }
 
     bool HotkeyHandler::ShouldHandleEvent(const RE::InputEvent* a_event)
@@ -88,50 +141,29 @@ namespace fusiontools {
             return false;
         }
         const auto* button = a_event->As<RE::ButtonEvent>();
-        if (!button) {
-            return false;
-        }
-        if (a_event->device == RE::INPUT_DEVICE::kGamepad) {
-            return static_cast<std::uint32_t>(button->GetBSButtonCode()) == kPadBack;
-        }
-        if (a_event->device != RE::INPUT_DEVICE::kKeyboard) {
-            return false;
-        }
-        const auto pressedVirtualKey = static_cast<std::uint32_t>(button->GetBSButtonCode());
-        const auto& settings = DevToolsSettings::Get();
-        return Matches(pressedVirtualKey, settings.WorkbenchHotkey()) ||
-               Matches(pressedVirtualKey, settings.EngineLabHotkey()) ||
-               Matches(pressedVirtualKey, settings.FliesToggleHotkey()) ||
-               Matches(pressedVirtualKey, settings.FliesReportHotkey()) ||
-               Matches(pressedVirtualKey, settings.FliesActorSwapHotkey());
+        return button && (Film(*button, false) || (button->QJustPressed() && (IsPadOpen(KeyOf(*button)) || !Pressed(*button).empty())));
     }
 
     void HotkeyHandler::OnButtonEvent(const RE::ButtonEvent* a_event)
     {
-        if (!a_event || !a_event->QJustPressed()) {
+        if (!a_event || Film(*a_event, true) || !a_event->QJustPressed()) {
             return;
         }
-        const auto pressedVirtualKey = static_cast<std::uint32_t>(a_event->GetBSButtonCode());
-        auto& settings = DevToolsSettings::Get();
         auto& workbench = ui::DevToolsUI::Get();
-        if (a_event->device == RE::INPUT_DEVICE::kGamepad) {
-            if (pressedVirtualKey == kPadBack && TripleTapBack() && !workbench.IsOpen()) workbench.Toggle();
-            return;
-        }
+        const auto pressed = Pressed(*a_event);
         // While the workbench is open it closes itself on these keys (FusionUI owns the input then).
-        if (Matches(pressedVirtualKey, settings.WorkbenchHotkey())) {
+        if (pressed == hotkeys::kWorkbench.id) {
             if (!workbench.IsOpen()) workbench.Toggle();
-        } else if (Matches(pressedVirtualKey, settings.EngineLabHotkey())) {
-            // Home is also a caret key: leave it to a vanilla text field that has focus.
-            const auto* controls = RE::ControlMap::GetSingleton();
-            const bool typing = controls && controls->byTextEntryCount > 0;
-            if (!workbench.IsOpen() && !typing && !F4FXOwnsEngineLabKey(pressedVirtualKey)) workbench.OpenAt(ui::Page::Streaming);
-        } else if (Matches(pressedVirtualKey, settings.FliesToggleHotkey())) {
+        } else if (pressed == hotkeys::kEngineLab.id) {
+            if (!workbench.IsOpen() && !F4FXOwnsEngineLabKey(KeyOf(*a_event))) workbench.OpenAt(ui::Page::Streaming);
+        } else if (pressed == hotkeys::kFliesToggle.id) {
             FliesProbe::ToggleRaceFlag();
-        } else if (Matches(pressedVirtualKey, settings.FliesReportHotkey())) {
+        } else if (pressed == hotkeys::kFliesReport.id) {
             FliesProbe::Report();
-        } else if (Matches(pressedVirtualKey, settings.FliesActorSwapHotkey())) {
+        } else if (pressed == hotkeys::kFliesActorSwap.id) {
             FliesProbe::ToggleNearestActorRace();
+        } else if (IsPadOpen(KeyOf(*a_event)) && TripleTap() && !workbench.IsOpen()) {
+            workbench.Toggle();
         }
     }
 }

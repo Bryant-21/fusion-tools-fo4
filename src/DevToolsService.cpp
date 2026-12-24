@@ -9,6 +9,7 @@
 #include "ActorLab.h"
 #include "EditorIDIndex.h"
 #include "PluginEditorIDReader.h"
+#include "RecordPlugins.h"
 #include "TargetedConsoleCommand.h"
 #include "ItemFlags.h"
 #include "SearchQuery.h"
@@ -19,6 +20,7 @@
 #include "console/ConsoleBackend.h"
 #include "WeaponGraphProbe.h"
 #include "fusionframework/ActorValues.h"
+#include "fusionui/fo4/MenuRefs.h"
 
 #include <charconv>
 #include <numeric>
@@ -160,6 +162,20 @@ namespace fusiontools {
                 return std::nullopt;
             }
             return static_cast<std::int32_t>(coordinate);
+        }
+
+        // Bytes that can be read from a_address up to the end of its committed pages; 0 when none can.
+        std::size_t ReadableBytes(const void* a_address)
+        {
+            constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+            MEMORY_BASIC_INFORMATION region{};
+            if (!::VirtualQuery(a_address, &region, sizeof(region)) || region.State != MEM_COMMIT ||
+                (region.Protect & kReadable) == 0 || (region.Protect & PAGE_GUARD) != 0) {
+                return 0;
+            }
+            return static_cast<std::size_t>(static_cast<const std::byte*>(region.BaseAddress) + region.RegionSize -
+                static_cast<const std::byte*>(a_address));
         }
 
         std::shared_mutex formEditorIDMutex;
@@ -433,15 +449,6 @@ namespace fusiontools {
                 return "Pleasant";
             }
             return a_weather->precipitationData ? "Precipitation" : "Other";
-        }
-
-        std::string PluginName(const RE::TESForm* a_form)
-        {
-            if (!a_form) {
-                return "";
-            }
-            const auto* file = a_form->GetFile(0);
-            return file ? std::string(file->GetFilename()) : "<dynamic>";
         }
 
         std::string Lowercase(std::string a_text)
@@ -763,7 +770,7 @@ namespace fusiontools {
             };
             if (auto* weapon = a_form->As<RE::TESObjectWEAP>())
                 result["weaponFlags"] = itemflags::Weapon(weapon->weaponData.flags.underlying());
-            return result;
+            return WithLastOverride(std::move(result), a_form);
         }
 
         void AddWeaponAmmo(RE::Actor* actor, RE::TESBoundObject* item, std::uint32_t count, nlohmann::json& result)
@@ -852,7 +859,7 @@ namespace fusiontools {
                     if (!quest) {
                         continue;
                     }
-                    result["quests"].push_back({
+                    result["quests"].push_back(WithLastOverride({
                         { "formID", FormIDString(quest->GetFormID()) },
                         { "editorID", EditorID(quest) },
                         { "name", FormName(quest) },
@@ -860,7 +867,7 @@ namespace fusiontools {
                         { "running", QuestIsRunning(quest) },
                         { "stage", quest->currentStage },
                         { "eventScoped", QuestIsEventScoped(quest) },
-                    });
+                    }, quest));
                 }
             } else if (a_depth < 64) {
                 for (auto* child : static_cast<const RE::BGSStoryManagerBranchNode*>(a_node)->children) {
@@ -869,7 +876,7 @@ namespace fusiontools {
                     }
                 }
             }
-            return result;
+            return WithLastOverride(std::move(result), a_node);
         }
 
         // The object's script binding decides what it is, so encounters and triggers from any plugin are found.
@@ -1939,15 +1946,17 @@ namespace fusiontools {
                         FormIDString(worldspace->GetFormID()), file->GetFilename(), width, height);
                     return;
                 }
-                // The engine sizes the table from its OFST subrecord, not these bounds; a plugin edited without
-                // regenerating OFST holds fewer entries than the bounds cover.
-                const auto tableEntries = static_cast<std::int64_t>(
-                    ids::AllocatedSize(offsets->cellFileOffsets) / sizeof(std::uint32_t));
-                if (tableEntries < entryCount) {
-                    REX::WARN("Exterior grid larger than its offset table: world={} plugin={} bounds={} table={}",
-                        FormIDString(worldspace->GetFormID()), file->GetFilename(), entryCount, tableEntries);
+                // The engine sizes the table from its OFST subrecord, not these bounds, and keeps no length: a plugin
+                // edited without regenerating OFST holds fewer entries than the bounds cover. The allocator can't be
+                // asked either: under a replaced memory manager (Buffout 4) MemoryManager::Size hands the block to the
+                // CRT's _msize, which kills the game with no crash log. So the read stops at the table's readable pages.
+                const auto readableEntries = static_cast<std::int64_t>(
+                    ReadableBytes(offsets->cellFileOffsets) / sizeof(std::uint32_t));
+                if (readableEntries < entryCount) {
+                    REX::WARN("Exterior grid runs past readable memory: world={} plugin={} bounds={} readable={}",
+                        FormIDString(worldspace->GetFormID()), file->GetFilename(), entryCount, readableEntries);
                 }
-                const auto scanned = std::min(entryCount, tableEntries);
+                const auto scanned = std::min(entryCount, readableEntries);
                 for (std::int64_t gridIndex = 0; gridIndex < scanned; ++gridIndex) {
                     if (offsets->cellFileOffsets[gridIndex] == 0) {
                         continue;
@@ -2326,7 +2335,7 @@ namespace fusiontools {
             }
             ++totalForPlugin;
             if (a_include) {
-                rows.push_back(std::move(a_row));
+                rows.push_back(WithLastOverride(std::move(a_row), a_form));
             }
         };
 
@@ -2551,7 +2560,8 @@ namespace fusiontools {
                     { "gridY", entry.gridY },
                     { "teleportable", worldspace != nullptr },
                 };
-                rows.push_back(std::move(row));
+                const auto* loadedCell = entry.loadedCellFormID ? RE::TESForm::GetFormByID(entry.loadedCellFormID) : nullptr;
+                rows.push_back(WithLastOverride(std::move(row), loadedCell));
             }
         } else if (kind == "worldspaces") {
             std::unordered_map<std::uint32_t, std::unordered_set<std::uint64_t>> worldCellCoordinates;
@@ -2727,7 +2737,7 @@ namespace fusiontools {
         nlohmann::json entries = nlohmann::json::array();
         ForEachLeveledEntry(*list, [&](const RE::LEVELED_OBJECT& a_entry) {
             const auto* entry = a_entry.form;
-            entries.push_back({
+            entries.push_back(WithLastOverride({
                 { "formID", entry ? FormIDString(entry->GetFormID()) : "" },
                 { "name", entry ? FormName(entry) : "" },
                 { "editorID", entry ? EditorID(entry) : "" },
@@ -2737,9 +2747,9 @@ namespace fusiontools {
                 { "level", a_entry.level },
                 { "count", a_entry.count },
                 { "chanceNone", a_entry.chanceNone },
-            });
+            }, entry));
         });
-        return {
+        return WithLastOverride({
             { "action", "requestLeveledDetails" },
             { "success", true },
             { "formID", FormIDString(a_formID) },
@@ -2750,7 +2760,7 @@ namespace fusiontools {
             { "chanceGlobal", list->chanceGlobal ? EditorID(list->chanceGlobal) : "" },
             { "flags", LeveledFlags(list->llFlags) },
             { "entries", std::move(entries) },
-        };
+        }, form);
     }
 
     nlohmann::json DevToolsService::BuildNoteDetails(std::uint32_t a_formID) const
@@ -2760,7 +2770,7 @@ namespace fusiontools {
             return ActionFailure("requestNoteDetails", i18n::Text("Note form was not found"));
         }
 
-        nlohmann::json result{
+        auto result = WithLastOverride({
             { "action", "requestNoteDetails" },
             { "success", true },
             { "formID", FormIDString(a_formID) },
@@ -2770,7 +2780,7 @@ namespace fusiontools {
             { "content", "" },
             { "contentAvailable", false },
             { "linked", nullptr },
-        };
+        }, form);
 
         if (auto* book = form->As<RE::TESObjectBOOK>()) {
             RE::BSString text;
@@ -3295,7 +3305,7 @@ namespace fusiontools {
             auto* cell = player ? player->GetParentCell() : nullptr;
             auto* ui = RE::UI::GetSingleton();
             const bool ready = player && cell && cell->IsAttached() && player->Get3D() && ui &&
-                !ui->GetMenuOpen<RE::LoadingMenu>() && !ui->GetMenuOpen<RE::MainMenu>();
+                !fusionui::fo4::menurefs::IsOpen<RE::LoadingMenu>() && !fusionui::fo4::menurefs::IsOpen<RE::MainMenu>();
             if (autoGodModeLoad_.TakeEnableRequest(DevToolsSettings::Get().AutoGodMode(),
                     ready, ready && player->IsGodMode(), pendingGodModeChange_.has_value())) {
                 // Console::ExecuteCommand queues commands; a delayed tgm could toggle
@@ -3818,7 +3828,7 @@ namespace fusiontools {
             }
             const auto node = nodeOf.find(quest);
             const auto running = QuestIsRunning(quest);
-            quests.push_back({
+            quests.push_back(WithLastOverride({
                 { "formID", FormIDString(quest->GetFormID()) },
                 { "editorID", EditorID(quest) },
                 { "name", FormName(quest) },
@@ -3828,7 +3838,7 @@ namespace fusiontools {
                 { "status", running ? i18n::Text("Running") : i18n::Text("Stopped") },
                 { "stage", quest->currentStage },
                 { "eventScoped", QuestIsEventScoped(quest) },
-            });
+            }, quest));
         }
         REX::INFO("Random encounters: {} quests with REScript", quests.size());
 
@@ -3854,14 +3864,14 @@ namespace fusiontools {
                 continue;
             }
             const auto* location = ref->GetCurrentLocation();
-            triggers.push_back({
+            triggers.push_back(WithLastOverride({
                 { "formID", FormIDString(ref->GetFormID()) },
                 { "type", EditorID(ref->GetObjectReference()) },
                 { "location", location ? FormName(location) : "" },
                 { "plugin", PluginName(ref.get()) },
                 { "distance", static_cast<std::int64_t>(ref->data.location.GetDistance(origin)) },
                 { "disabled", ref->IsDisabled() },
-            });
+            }, ref.get()));
         }
         REX::INFO("Random encounters: {} triggers in loaded cells", triggers.size());
         return {
@@ -4729,8 +4739,7 @@ namespace fusiontools {
             UiBridge::Get().PushQuestVariableDumpCompletion(*result);
         }
 
-        auto* ui = RE::UI::GetSingleton();
-        if (!ui || !ui->GetMenuOpen<RE::Console>()) {
+        if (!fusionui::fo4::menurefs::IsOpen<RE::Console>()) {
             UiBridge::Get().PushConsoleTarget();
             return;
         }

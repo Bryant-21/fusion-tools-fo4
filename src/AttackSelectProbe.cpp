@@ -32,7 +32,7 @@ namespace fusiontools {
         constexpr ids::RuntimeRva kFuncCollectCombatData{ REL::ID({ 52100, 2193925 }) };
 
         // The interned BSFixedString naming the event whose time becomes attackTime.
-        constexpr ids::RuntimeRva kAttackClipEventNameGlobal{ REL::ID({ 106855, 4796703 }) };
+        constexpr ids::RuntimeRva kAttackClipEventNameGlobal{ REL::ID({ 106855, 2689414, 4796703 }) };
 
         // A BSScrapArray, not a heap BSTArray: the base order differs, so a BSTArray read takes the allocator for the data
         // pointer and the capacity for the count.
@@ -815,7 +815,7 @@ namespace fusiontools {
         }
 
         if (!ids::CallSitesMeasured()) {
-            REX::INFO("AttackSelect probe disabled on runtime {}; call-site hooks need OG 1.10.163 or AE 1.11.221+",
+            REX::INFO("AttackSelect probe disabled on runtime {}; call-site hooks need OG 1.10.163, NG 1.10.984 or AE 1.11.221+",
                 REX::FModule::GetExecutingModule().GetFileVersion().string());
             return;
         }

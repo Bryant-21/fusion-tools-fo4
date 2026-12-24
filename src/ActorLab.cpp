@@ -4,6 +4,7 @@
 #include "AnimEventProbe.h"
 #include "DevToolsService.h"
 #include "GameText.h"
+#include "RecordPlugins.h"
 #include "WeaponGraphProbe.h"
 #include "ui/Model.h"
 #include "ui/UiText.h"
@@ -18,10 +19,9 @@ namespace fusiontools {
         Json Summary(const RE::TESForm* form) {
             if (!form) return nullptr;
             const auto* fullName = form->As<RE::TESFullName>();
-            const auto* file = form->GetFile(0);
-            return {{"formID", std::format("{:08X}", form->GetFormID())},
+            return WithLastOverride({{"formID", std::format("{:08X}", form->GetFormID())},
                 {"name", SafeText(fullName ? fullName->GetFullName() : nullptr)},
-                {"editorID", DevToolsService::LookupEditorID(form)}, {"plugin", file ? file->filename : ""}};
+                {"editorID", DevToolsService::LookupEditorID(form)}, {"plugin", PluginName(form, "")}}, form);
         }
     }
 

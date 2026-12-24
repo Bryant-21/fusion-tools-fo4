@@ -209,8 +209,9 @@ namespace fusiontools::console {
             return command;
         }
 
+        // Closed too: the stock console empties the buffer as it opens and at each print while closed.
         bool ObserveBuffer(std::string text) {
-            if (!open_) return false;
+            if (!enabled_) return false;
             constexpr std::size_t maxBuffer = 65536;
             if (text.size() > maxBuffer) text.erase(0, text.size() - maxBuffer);
             auto delta = BufferDelta(buffer_, text);

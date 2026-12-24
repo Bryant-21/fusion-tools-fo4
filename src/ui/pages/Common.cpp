@@ -9,11 +9,19 @@
 #include <format>
 
 namespace fusiontools::ui::pages {
+    void OverrideProperty(const nlohmann::json& form) {
+        if (const auto winner = WinningOverride(form); !winner.empty()) w::Property(i18n::Text("Winning override"), winner);
+    }
+
+    w::Column PluginColumn() {
+        return {"Plugin", "plugin", 0, false, true, [](const nlohmann::json& row) { return PluginLabel(row, "—"); }};
+    }
+
     std::vector<w::Column> WithPluginColumn(const UiState& s, std::span<const w::Column> columns) {
         std::vector<w::Column> result(columns.begin(), columns.end());
         if (!s.allPlugins) return result;
         const auto formID = std::ranges::find_if(result, [](const w::Column& column) { return std::string_view(column.key) == "formID"; });
-        result.insert(formID, w::Column{"Plugin", "plugin"});
+        result.insert(formID, PluginColumn());
         return result;
     }
 

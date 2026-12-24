@@ -1,3 +1,4 @@
+# Keys are not in this file: change or clear them in game, in Fusion Settings > Keybindings.
 [Settings]
 CopyFormIDOnSpawn = true
 # Console click copy fields are additive: 1=full report, 2=base ID, 4=reference ID.
@@ -8,6 +9,8 @@ AutoGodMode = false
 # Show your character beside the Weapons, Armor and Clothing pages of the workbench (F10).
 # The game keeps running while it shows. Off by default.
 CharacterPreview = false
+# Film camera: its keys (F6, F7, F8 and the numpad) work only while this is on. Off by default.
+FilmCamera = false
 # Enhanced console replaces the vanilla console UI. On by default.
 EnhancedConsole = true
 # Tint and outline the console's selected reference in the HUD color. On by default.
@@ -53,15 +56,6 @@ SpawnQuantity = 1
 # Weapon catalog: add the weapon's ammunition along with it.
 IncludeWeaponAmmo = true
 
-# Decimal Windows virtual-key codes. Set a binding to 0 to disable it.
-# Defaults: Home=36, F10=121. The Flies actions default to 0 (unbound).
-[Hotkeys]
-EngineLab = 36
-Workbench = 121
-FliesToggle = 0
-FliesReport = 0
-FliesActorSwap = 0
-
 # Per-context field of view, driven by the Camera / FOV sliders in the Commands tab.
 # 0 means "leave at the value the game booted with"; the controller captures that
 # baseline on the first rendered frame. Only the first- and third-person camera
@@ -74,3 +68,16 @@ ThirdPersonAimFOV = 0.0
 FirstPersonPowerArmorFOV = 0.0
 ThirdPersonPowerArmorFOV = 0.0
 ViewmodelFOV = 0.0
+
+# Film camera shots (F6, F7, F8, framed with the numpad while you move). Angle: degrees round you, 0 behind, 90 your right,
+# 180 in front. Height: degrees above you. Distance: times the normal third-person distance.
+[FilmCamera]
+FrontAngle = 180.0
+FrontHeight = 5.0
+FrontDistance = 1.4
+BehindAngle = 0.0
+BehindHeight = 18.0
+BehindDistance = 1.0
+SideAngle = 90.0
+SideHeight = 5.0
+SideDistance = 1.4

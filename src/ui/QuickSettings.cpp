@@ -2,6 +2,7 @@
 #ifndef FUSIONTOOLS_PREVIEW
 #include "DevToolsService.h"
 #endif
+#include "Hotkeys.h"
 #include "ui/DevToolsUI.h"
 #include "ui/ConsoleUI.h"
 #include "ui/Model.h"
@@ -13,6 +14,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <format>
@@ -48,6 +50,8 @@ namespace fusiontools::ui {
             {"Copy FormID on spawn", "copyFormIDOnSpawn", "setCopyFormIDOnSpawn"},
             {"Character view", "characterPreview", "setCharacterPreview", false, false,
              "Show your character beside the Weapons, Armor and Clothing pages. The game keeps running while it shows."},
+            {"Film camera", "filmCamera", "setFilmCameraEnabled", false, false,
+             "Films you, your mount or your vehicle in third person. You still move and aim the way you face."},
             {"Log console selections", "dumpConsoleSelectionToLog", "setDumpConsoleSelectionToLog"},
             {"Log catalog requests", "logCatalogRequests", "setLogCatalogRequests"},
         };
@@ -66,6 +70,9 @@ namespace fusiontools::ui {
             {"Base ID", "consoleCopyBaseID", "setConsoleCopyBaseID"},
             {"Reference ID", "consoleCopyReferenceID", "setConsoleCopyReferenceID"},
         };
+
+        // The Flies actions are only on the Keybindings page.
+        constexpr std::array kPageKeys{hotkeys::kWorkbench, hotkeys::kWorkbenchPad, hotkeys::kEngineLab, hotkeys::kFilmShots[0], hotkeys::kFilmShots[1], hotkeys::kFilmShots[2]};
 
         void DrawToggle(const Toggle& row, const nlohmann::json& settings) {
             if (row.needsSave && !gameLoaded) return;
@@ -105,6 +112,19 @@ namespace fusiontools::ui {
             if (!any) w::Muted(i18n::Format("No Tools & Console settings match \"{}\".", query));
         }
 
+        void DrawKeys() {
+            const auto [key, modifiers] = hotkeys::Current(hotkeys::kWorkbench);
+            w::Muted(key ? i18n::Format("{} opens the Dev Tools window: quests, NPCs, cells, catalogs and the console tools.",
+                               fusionui::keys::ChordName({.key = fusionui::keys::FromKeyCode(key), .modifiers = modifiers})) :
+                           i18n::Text("No key opens the Dev Tools window. Use \"DEV TOOLS\" in the pause menu or \"Open another Fusion window\" at the top."));
+            w::Heading(i18n::Text("Keybindings"));
+            for (const auto& hotkey : kPageKeys) {
+                w::BeginRow(i18n::Text(hotkey.label));
+                fusionui::keys::HotkeyEditor(hotkeys::kProvider, hotkey.id);
+                w::EndRow();
+            }
+        }
+
         class SettingsPanel final : public fusionui::Client {
             ConsoleInput nativeInput_;
 
@@ -125,7 +145,7 @@ namespace fusiontools::ui {
                     // Listed from the first title frames; the saved settings load with the game data shortly after.
                     w::Muted(i18n::Text("Settings load in a moment, once the game data is ready."));
                 } else {
-                    w::Muted(i18n::Text("F10 opens the Dev Tools window: quests, NPCs, cells, catalogs and the console tools."));
+                    DrawKeys();
                     ImGui::Dummy({0, theme::Px(8)});
                     if (const auto query = fusionui::SettingsSearch(); !query.empty()) DrawMatchingRows(query);
                     else DrawQuickSettingsRows();
@@ -151,6 +171,7 @@ namespace fusiontools::ui {
         add(kPlayerRows, "Player & tools");
         add(kConsoleRows, "Console");
         add(kCopyRows, "Console: click copies");
+        for (const auto& hotkey : kPageKeys) index.push_back({hotkey.label, "Keybindings", "", hotkey.id});
         fusionui::SetSettingsIndex(SharedSettingsClient(), index);
     }
 

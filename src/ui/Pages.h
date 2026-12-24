@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/Model.h"
+#include "ui/SelectionDetails.h"
 #include "ui/UiState.h"
 #include "ui/Widgets.h"
 
@@ -43,6 +44,8 @@ namespace fusiontools::ui::pages {
     void AddToSelectedActor(std::string_view formID, int count, bool inventoryItem = true, ImVec2 size = {}, int ammoCount = 0, bool spell = false,
                             bool equippable = false);
     void ItemFlags(const nlohmann::json& item);
+    void OverrideProperty(const nlohmann::json& form);  // between BeginProperties and EndProperties; no row without an override
+    w::Column PluginColumn();
     std::vector<w::Column> WithPluginColumn(const UiState& s, std::span<const w::Column> columns);
 
     // Call RightTools(width) before right-aligned controls.

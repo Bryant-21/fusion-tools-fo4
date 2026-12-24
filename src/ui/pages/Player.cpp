@@ -56,7 +56,7 @@ namespace fusiontools::ui::pages {
         void FormCells(const Json& form, int idColumn, int pluginColumn) {
             ImGui::TableSetColumnIndex(idColumn);
             FormID(form);
-            Cell(pluginColumn, w::Str(form, "plugin", "—"), true);
+            Cell(pluginColumn, PluginLabel(form, "—"), true);
         }
 
         void Inventory(UiState& s, const Json& report, std::string_view query, bool equippedOnly, bool canModify) {
@@ -252,7 +252,7 @@ namespace fusiontools::ui::pages {
                 w::Column{"Actor value", "editorID"}, w::Column{"Name", "name"},
                 w::Column{"Type", "valueType", 90}, w::Column{"Base", "baseValue", 75, true},
                 w::Column{"Permanent", "permanentValue", 85, true}, w::Column{"Current", "currentValue", 75, true},
-                w::Column{"FormID", "formID", 90, true}, w::Column{"Plugin", "plugin"},
+                w::Column{"FormID", "formID", 90, true}, PluginColumn(),
             };
             w::Table("##playerValues", columns, rows, table, "formID", 36, [](const Json& row, int) {
                 if (w::Icon("copy", icon::Copy, i18n::Text("Copy FormID").c_str())) CopyFormID(w::Str(row, "formID"));
@@ -341,7 +341,7 @@ namespace fusiontools::ui::pages {
         ImGui::SameLine();
         FormID(reference);
         if (s.inspectConsoleSelection) {
-            w::Wrapped(i18n::Format("{} · {} · Base: {}", w::Str(reference, "type"), w::Str(reference, "plugin"), Name(w::Obj(report, "base"))), theme::Muted);
+            w::Wrapped(i18n::Format("{} · {} · Base: {}", w::Str(reference, "type"), PluginLabel(reference), Name(w::Obj(report, "base"))), theme::Muted);
             ImGui::SameLine();
             ImGui::PushID("base");
             FormID(w::Obj(report, "base"));

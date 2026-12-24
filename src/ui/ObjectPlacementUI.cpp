@@ -1,4 +1,5 @@
 #include "ui/ObjectPlacementUI.h"
+#include "Hotkeys.h"
 
 #include "ui/Pages.h"
 #include "ui/UiText.h"
@@ -36,8 +37,11 @@ namespace fusiontools::ui {
             const auto& bindings = w::Obj(report, "bindings");
             w::Wrapped(w::Str(bindings, "place", "Activate / Accept") + "  " + i18n::Text("Place") + "    ·    " + w::Str(bindings, "cancel", "Cancel") + "  " + i18n::Text("Cancel"));
             w::Wrapped(w::Str(bindings, "rotate", "Aim / Attack") + "  " + i18n::Text("Rotate") + "    ·    " + w::Str(bindings, "distance", "Zoom in / out") + "  " + i18n::Text("Distance"));
-            w::Muted(i18n::Text("Move / look to position · Alt / D-pad up: raise · Ctrl / D-pad down: lower"));
-            w::Muted(i18n::Text("G / D-pad left: toggle ground snapping · Shift + wheel: height"));
+            using namespace hotkeys;
+            w::Muted(i18n::Format("Move / look to position · {}: raise · {}: lower", Names({kPlaceRaise, kPlaceRaisePad}),
+                Names({kPlaceLower, kPlaceLowerPad})));
+            w::Muted(i18n::Format("{}: toggle ground snapping · {} + wheel: height", Names({kPlaceSnap, kPlaceSnapPad}),
+                Names({kPlaceHeight, kPlaceHeightPad})));
         }
         ImGui::End();
         ImGui::PopFont();
